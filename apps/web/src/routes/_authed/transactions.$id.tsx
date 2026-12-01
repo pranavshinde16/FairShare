@@ -210,7 +210,19 @@ function TransactionPage() {
   );
 
   return (
-    <PageLayout rail={desktop ? history_('rounded-xl border bg-card p-5 shadow-card') : undefined}>
+    <PageLayout
+      rail={
+        desktop ? (
+          <>
+            {/* Desktop: the bill's large preview, then the history (d-expense's rail). */}
+            {data.type === 'expense' && (
+              <BillSection receipt={data.receipt} description={data.description} layout="panel" />
+            )}
+            {history_('rounded-xl border bg-card p-5 shadow-card')}
+          </>
+        ) : undefined
+      }
+    >
       {friend ? (
         <BackLink to="/friends/$userId" params={{ userId: friend.id }}>
           {friend.name}
@@ -334,7 +346,8 @@ function TransactionPage() {
           </div>
         )}
 
-        {data.type === 'expense' && (
+        {/* Phones: the bill as an attachment row in the expense card; desktop has it in the rail. */}
+        {data.type === 'expense' && !desktop && (
           <BillSection receipt={data.receipt} description={data.description} />
         )}
 
