@@ -30,6 +30,8 @@ import { groupsRoutes } from './modules/groups/routes';
 import type { GroupsService } from './modules/groups/service';
 import { inviteAcceptRoutes, invitePreviewRoutes } from './modules/invites/routes';
 import type { InvitesService } from './modules/invites/service';
+import { receiptsRoutes } from './modules/receipts/routes';
+import type { ReceiptsService } from './modules/receipts/service';
 import { transactionRoutes } from './modules/transactions/routes';
 import type { TransactionsService } from './modules/transactions/service';
 import { usersRoutes } from './modules/users/routes';
@@ -59,6 +61,10 @@ export type AppDeps = {
   activity: ActivityService;
   /** Typed entry's server side (POST /ai/parse-expense). */
   ai: AiService;
+  /** Expenses' bills (photos and PDFs), and GET /features. */
+  receipts: ReceiptsService;
+  /** The bills bucket's origin, where browsers upload (the CSP's connect-src). */
+  uploadOrigin?: string;
   /** The public invite preview: 30 a minute per client IP. */
   invitePreviewLimiter: RateLimiter;
   /** The other public routes (health, sign-in options): per client IP. */
@@ -76,7 +82,7 @@ export function createApp(deps: AppDeps) {
   // Order matters: the request ID comes first so the logger and every error can carry it.
   app.use(requestId());
   app.use(requestLogger(deps.logger));
-  app.use(securityHeaders());
+  app.use(securityHeaders(deps.uploadOrigin));
   if (deps.web) app.use(compressWeb());
   app.use('/api/*', limitBodySize());
 
@@ -112,6 +118,7 @@ export function createApp(deps: AppDeps) {
   signedIn.route('/', activityRoutes(deps.activity));
   signedIn.route('/', claimsRoutes(deps.claims));
   signedIn.route('/', aiRoutes(deps.ai));
+  signedIn.route('/', receiptsRoutes(deps.receipts));
   v1.route('/', signedIn);
   app.route('/api/v1', v1);
 

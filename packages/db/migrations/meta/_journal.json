@@ -29,6 +29,20 @@
       "when": 1794001266835,
       "tag": "0003_access",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796102068855,
+      "tag": "0004_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796102074867,
+      "tag": "0005_receipts_access",
+      "breakpoints": true
     }
   ]
 }

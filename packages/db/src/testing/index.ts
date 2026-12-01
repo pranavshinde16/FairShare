@@ -85,3 +85,6 @@ export async function createTestDatabase(): Promise<TestDatabase> {
 
 export * from './factories';
 export { SEED_ACCOUNTS, SEED_IDS, seedDemo } from '../seed';
+
+/** The nightly invariant check, for integration tests that end by checking nothing is broken. */
+export { checkInvariants, summarize } from '../invariants';

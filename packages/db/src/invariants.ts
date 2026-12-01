@@ -14,6 +14,12 @@ export type InvariantReport = {
   inactiveMembers: { transactionId: string; userId: string }[];
   /** I12: a live transaction whose split input still names a claimed placeholder. */
   claimedInSplitInput: { transactionId: string; userId: string }[];
+  /** I13: an expense whose bill belongs to another group. */
+  receiptLinks: { transactionId: string; receiptId: string }[];
+  /** I14: a deleted expense whose bill wasn't marked for deletion (docs/plans/bill-upload.md). */
+  deletedExpenseReceipts: { transactionId: string; receiptId: string }[];
+  /** A bill's file deletion decided over a day ago and not done: the sweep is failing. */
+  unfinishedReceiptDeletions: { receiptId: string; reason: string }[];
 };
 
 /** At most this many examples of each kind, so one systematic bug can't flood the report. */
@@ -76,6 +82,31 @@ export async function checkInvariants(db: Db): Promise<InvariantReport> {
         ORDER BY t.id, u.id
         LIMIT ${LIMIT}`);
 
+      const links = await tx.execute<{ transaction_id: string; receipt_id: string }>(sql`
+        SELECT t.id AS transaction_id, r.id AS receipt_id
+        FROM transactions t
+        JOIN receipts r ON r.id = t.receipt_id
+        WHERE r.group_id <> t.group_id
+        ORDER BY t.id
+        LIMIT ${LIMIT}`);
+
+      // Deleting an expense deletes its bill (decision 5), in the same transaction.
+      const kept = await tx.execute<{ transaction_id: string; receipt_id: string }>(sql`
+        SELECT t.id AS transaction_id, r.id AS receipt_id
+        FROM transactions t
+        JOIN receipts r ON r.id = t.receipt_id
+        WHERE t.deleted_at IS NOT NULL AND r.delete_requested_at IS NULL
+        ORDER BY t.id
+        LIMIT ${LIMIT}`);
+
+      // The server's sweep retries every 10 minutes; a day without success means it's broken.
+      const unfinished = await tx.execute<{ receipt_id: string; reason: string }>(sql`
+        SELECT id AS receipt_id, deleted_reason AS reason
+        FROM receipts
+        WHERE delete_requested_at < now() - interval '1 day' AND file_deleted_at IS NULL
+        ORDER BY delete_requested_at
+        LIMIT ${LIMIT}`);
+
       return {
         transactionSums: sums.rows.map((r) => ({
           transactionId: r.transaction_id,
@@ -96,6 +127,18 @@ export async function checkInvariants(db: Db): Promise<InvariantReport> {
           transactionId: r.transaction_id,
           userId: r.user_id,
         })),
+        receiptLinks: links.rows.map((r) => ({
+          transactionId: r.transaction_id,
+          receiptId: r.receipt_id,
+        })),
+        deletedExpenseReceipts: kept.rows.map((r) => ({
+          transactionId: r.transaction_id,
+          receiptId: r.receipt_id,
+        })),
+        unfinishedReceiptDeletions: unfinished.rows.map((r) => ({
+          receiptId: r.receipt_id,
+          reason: r.reason,
+        })),
       };
     },
     { accessMode: 'read only', isolationLevel: 'repeatable read' },
@@ -109,6 +152,9 @@ export function summarize(report: InvariantReport) {
     groupNets: report.groupNets.length,
     inactiveMembers: report.inactiveMembers.length,
     claimedInSplitInput: report.claimedInSplitInput.length,
+    receiptLinks: report.receiptLinks.length,
+    deletedExpenseReceipts: report.deletedExpenseReceipts.length,
+    unfinishedReceiptDeletions: report.unfinishedReceiptDeletions.length,
   };
 }
 

@@ -34,6 +34,8 @@ catalog:
   '@vitest/coverage-v8': ^5.1.0
   # Better Auth's CLI ships as the `auth` package and is versioned with better-auth.
   auth: ^1.7.21
+  # Presigned uploads of expense bills to the bucket (R2; SeaweedFS locally). Tiny, no dependencies.
+  aws4fetch: 1.0.20
   better-auth: ^1.7.21
   class-variance-authority: ^0.7.1
   clsx: ^2.1.1

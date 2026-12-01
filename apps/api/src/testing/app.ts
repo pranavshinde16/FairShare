@@ -59,6 +59,7 @@ export function testApp(overrides: Partial<AppDeps> = {}) {
     balances: needsDatabase('balances'),
     activity: needsDatabase('activity'),
     ai: needsDatabase('ai'),
+    receipts: needsDatabase('receipts'),
     invitePreviewLimiter: { consume: () => ({ allowed: true }) },
     publicLimiter: { consume: () => ({ allowed: true }) },
     userLimiter: { consume: () => ({ allowed: true }) },

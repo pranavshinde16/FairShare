@@ -1,8 +1,8 @@
 # Deploying staging
 
 Staging runs on **Railway** (the app), **Neon** (Postgres), **Sentry** (error tracking), **Resend**
-(sign-in emails) and **Google** (sign-in with Google), with **Cloudflare** in front once there is a
-domain. Railway deploys `main` automatically after CI
+(sign-in emails), **Google** (sign-in with Google) and **Cloudflare R2** (bills attached to
+expenses), with **Cloudflare** in front once there is a domain. Railway deploys `main` automatically after CI
 passes, runs the migrations first, and a GitHub workflow smoke-tests the live site after each
 deploy.
 
@@ -172,7 +172,7 @@ separate development client), and put its ID and secret in your `.env`.
    | **Healthcheck path**                | `/api/health`                 | A deploy whose database is unreachable fails instead of going live            |
    | Healthcheck timeout                 | `120`                         | Seconds; boot takes a few                                                     |
    | Region                              | Southeast Asia (Singapore)    | Next to the Neon database                                                     |
-   | Replicas                            | `1`                           | Sign-in code limits keep their counts in memory                               |
+   | Replicas                            | `1`                           | Rate limits count in memory, and the bill sweep runs in the server process    |
    | Serverless (sleep when idle)        | off                           | A sleeping service makes the first request slow                               |
    | Restart policy                      | On failure, at most 5 retries | A crash loop stops instead of retrying forever                                |
    | Draining time                       | `15` seconds                  | Longer than the server's own 10-second shutdown, so in-flight requests finish |
@@ -214,6 +214,17 @@ separate development client), and put its ID and secret in your `.env`.
    AI_FALLBACK_SCHEMA_MODE=json_object
    ```
 
+   Optional, for bills on expenses (docs/operations.md, section 8, which sets up the bucket first;
+   without them the app doesn't offer bills):
+
+   ```text
+   STORAGE_ENDPOINT=https://<account ID>.r2.cloudflarestorage.com
+   STORAGE_BUCKET=fairshare-receipts
+   STORAGE_ACCESS_KEY_ID=<R2 token's access key ID>
+   STORAGE_SECRET_ACCESS_KEY=<R2 token's secret access key>
+   STORAGE_REGION=auto
+   ```
+
    - Don't set `PORT`: Railway provides it. `VITE_*` values reach the web build automatically,
      because the Dockerfile declares them as build arguments.
    - `APP_URL` is exactly the address people open (the domain generated in item 6 above, later the
@@ -230,7 +241,8 @@ separate development client), and put its ID and secret in your `.env`.
    - from the pre-deploy step: `Migrations and reference data are up to date.`, then
      `Split inputs naming a claimed placeholder: 0 repaired.` (the data repair; more than 0 only
      on the first deploy after claims made before the fix)
-   - then from the server: `FairShare API listening`
+   - then from the server: `FairShare API listening`, with `"bills":true` once the `STORAGE_*`
+     variables are set
    - then the health check passing.
 
    If the health check fails, the logs say why. Each failed check logs
@@ -273,7 +285,8 @@ same name is invisible to it. The URL isn't secret anyway; it's public.
 3. Then switch it to **Proxied** (orange cloud), and set **SSL/TLS → Full (strict)**.
 4. Change the `STAGING_URL` variable to the new address.
 5. In Railway, change `APP_URL` to the new address, and add it to the Google client's JavaScript
-   origins and redirect URIs (step 4).
+   origins and redirect URIs (step 4), and to the bills bucket's CORS policy (docs/operations.md,
+   section 8).
 6. Set `CLIENT_IP_HEADERS=cf-connecting-ip` in Railway: behind Cloudflare, Railway's `x-real-ip`
    is a Cloudflare address. (The railway.app address stays reachable without Cloudflare and could
    be sent a forged header; the per-email code limit still applies there.)
@@ -295,6 +308,35 @@ same name is invisible to it. The URL isn't secret anyway; it's public.
 - **Browser Sentry:** in the staging page's developer console, run
   `setTimeout(() => { throw new Error('Sentry test') })`. The error appears in `fairshare-web`
   within a minute.
+
+### After a deploy that changes bills
+
+The end-to-end tests run in headless Chromium, which can't do these. Do them on staging, with a
+second account in the same group, after the first deploy with bills and after any change to how
+they're attached or shown:
+
+- [ ] **`/api/v1/features`** answers `"receipts":true`.
+- [ ] **Android (Chrome):**
+  - [ ] **Attach bill → camera:** take a photo; it uploads with progress and shows as a thumbnail.
+        Save, open the expense: the photo is upright.
+  - [ ] **Attach bill → gallery:** pick a photo and a PDF (Files) in turn; each uploads.
+  - [ ] A WhatsApp-forwarded photo works too.
+- [ ] **iPhone (Safari):**
+  - [ ] **Attach bill → Take Photo** (the camera saves HEIC by default): it uploads and shows
+        upright. Either iOS hands the file input a JPEG or Safari decodes the HEIC itself; if it
+        says "can’t be read here" instead, note the iOS version: that's a bug to fix.
+  - [ ] **Photo Library** and **Choose File** (a PDF from Files) each upload.
+- [ ] **HEIC on a computer:** in Chrome on Windows or Android, attaching a `.heic` file says "This
+      photo can’t be read here…", and nothing breaks.
+- [ ] **PDF in Chrome and Safari** (desktop, and one phone): **Open PDF** on the expense page opens
+      the PDF in a new tab and shows it, not a download or a blank page. The tab's address is
+      `/api/v1/receipts/<id>/file`.
+- [ ] **The other member** sees the photo full screen and opens the PDF.
+- [ ] **A photo's location is gone:** download a served photo (the full-screen view's "Open in a
+      new tab", then save) and check it in an Exif viewer: no GPS.
+- [ ] **No CSP errors** in the browser console on the form and the expense page.
+- [ ] **Deleting:** delete the expense; the object disappears from the bucket (R2 → `fairshare-receipts`
+      → Objects).
 
 ## Later: production
 

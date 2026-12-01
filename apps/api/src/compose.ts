@@ -8,6 +8,7 @@ import type { Env } from './config/env';
 import type { ErrorReporter } from './http/error-handler';
 import { currentRequest } from './http/request-context';
 import type { EmailSender } from './lib/email';
+import type { ObjectStore } from './lib/object-store';
 import { createRateLimiter, type RateLimiter } from './lib/rate-limit';
 import { createAuth } from './modules/auth/auth';
 import { createDomainUserResolver } from './modules/auth/domain-users';
@@ -20,6 +21,8 @@ import { createCurrenciesService } from './modules/currencies/service';
 import { createFriendsService } from './modules/friends/service';
 import { createGroupsService } from './modules/groups/service';
 import { createInvitesService } from './modules/invites/service';
+import type { BillStorage } from './modules/receipts/bills';
+import { createReceiptsService } from './modules/receipts/service';
 import { createTransactionsService } from './modules/transactions/service';
 import { createUsersService } from './modules/users/service';
 
@@ -46,6 +49,10 @@ export type ComposeOptions = {
   ai?: AiConfig;
   /** Overrides the LLM calls limit (10 a minute per user), for tests. */
   aiLimiter?: RateLimiter;
+  /** The bucket for expenses' bills; without one, bills are off. */
+  store?: ObjectStore | null;
+  /** Overrides the bill upload limit (10 a minute per user), for tests. */
+  receiptLimiter?: RateLimiter;
   /** Better Auth's own per-IP limits on sign-in. On unless a test turns them off. */
   authRateLimit?: boolean;
   /** "Now", for tests that need a fixed today. */
@@ -67,9 +74,14 @@ export const API_REQUESTS_PER_USER = { max: 120, windowMs: 60 * 1000 };
 /** Sentences read by an LLM per user (Blueprint 8.9). Rule-only parses aren't counted. */
 export const AI_CALLS_PER_USER = { max: 10, windowMs: 60 * 1000 };
 
+/** Bills started per user (docs/plans/bill-upload.md); the API's own limit applies besides. */
+export const RECEIPT_UPLOADS_PER_USER = { max: 10, windowMs: 60 * 1000 };
+
 export function composeApp(options: ComposeOptions) {
   const { env, db, logger, reportError } = options;
-  const users = createUsersService(db);
+  const bills: BillStorage | null = options.store ? { store: options.store, log: logger } : null;
+  const ai = options.ai ?? AI_OFF;
+  const users = createUsersService(db, bills);
   const domainUsers = createDomainUserResolver(users);
   const google =
     env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
@@ -112,14 +124,14 @@ export function composeApp(options: ComposeOptions) {
     domainUsers,
     users,
     currencies: createCurrenciesService(db),
-    groups: createGroupsService(db),
+    groups: createGroupsService(db, bills),
     invites: createInvitesService(db, env.APP_URL),
     friends: createFriendsService(db),
     claims: createClaimsService(db),
-    transactions: createTransactionsService(db, options.clock),
+    transactions: createTransactionsService(db, options.clock, bills),
     balances: createBalancesService(db),
     activity: createActivityService(db),
-    ai: createAiService(db, options.ai ?? AI_OFF, {
+    ai: createAiService(db, ai, {
       limiter: options.aiLimiter ?? createRateLimiter(AI_CALLS_PER_USER),
       clock: options.clock,
       onUnexpected: (err) => {
@@ -128,6 +140,12 @@ export function composeApp(options: ComposeOptions) {
         reportError(err, { requestId: request?.requestId });
       },
     }),
+    receipts: createReceiptsService(db, bills, {
+      limiter: options.receiptLimiter ?? createRateLimiter(RECEIPT_UPLOADS_PER_USER),
+      typedAi: ai.enabled && ai.providers.length > 0,
+      clock: options.clock,
+    }),
+    uploadOrigin: options.store?.uploadOrigin,
     invitePreviewLimiter: options.invitePreviewLimiter ?? createRateLimiter(INVITE_PREVIEWS_PER_IP),
     publicLimiter: options.publicLimiter ?? createRateLimiter(PUBLIC_REQUESTS_PER_IP),
     userLimiter: options.userLimiter ?? createRateLimiter(API_REQUESTS_PER_USER),

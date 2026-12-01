@@ -116,6 +116,19 @@ const EnvSchema = DatabaseSchema.extend({
   AI_FALLBACK_DAILY_TOKENS: DailyTokens,
   AI_FALLBACK_PRICE: Price.optional(),
 
+  // Expense bills (photos and PDFs), in an S3-compatible bucket: Cloudflare R2 in production,
+  // SeaweedFS from docker-compose.yml locally. Set all four or none; without them bills are off.
+  // Browsers upload straight to STORAGE_ENDPOINT, so the CSP allows it and the bucket's CORS must
+  // allow APP_URL (docs/operations.md).
+  STORAGE_ENDPOINT: Origin.optional(), // https://<account id>.r2.cloudflarestorage.com
+  STORAGE_BUCKET: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, 'must be an S3 bucket name')
+    .optional(),
+  STORAGE_ACCESS_KEY_ID: z.string().optional(),
+  STORAGE_SECRET_ACCESS_KEY: z.string().optional(),
+  STORAGE_REGION: z.string().default('auto'), // R2 takes "auto"
+
   // The built web app (apps/web/dist). When set, the API serves it with an SPA fallback, as in the
   // Docker image. Unset in development, where Vite serves the app.
   WEB_DIST_DIR: z.string().optional(),
@@ -156,6 +169,23 @@ const EnvSchema = DatabaseSchema.extend({
         path: ['AI_PRIMARY_API_KEY'],
         message: 'is required when a fallback provider is set (the fallback comes second)',
       });
+    }
+    const storage = [
+      'STORAGE_ENDPOINT',
+      'STORAGE_BUCKET',
+      'STORAGE_ACCESS_KEY_ID',
+      'STORAGE_SECRET_ACCESS_KEY',
+    ] as const;
+    if (storage.some((key) => env[key])) {
+      for (const key of storage) {
+        if (!env[key]) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'is required when any STORAGE_ variable is set',
+          });
+        }
+      }
     }
     if (env.RESEND_API_KEY && !env.EMAIL_FROM) {
       ctx.addIssue({

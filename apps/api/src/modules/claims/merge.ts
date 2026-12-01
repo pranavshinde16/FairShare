@@ -6,6 +6,7 @@ import {
   findPgError,
   groupMembers,
   groups,
+  receipts,
   transactionPayers,
   transactions,
   transactionShares,
@@ -98,6 +99,11 @@ export async function mergePlaceholder(
         .update(transactions)
         .set({ groupId: existing.groupId })
         .where(eq(transactions.groupId, pair.groupId));
+      // Their bills follow them, attached or not (the nightly receiptLinks check).
+      await tx
+        .update(receipts)
+        .set({ groupId: existing.groupId })
+        .where(eq(receipts.groupId, pair.groupId));
       await tx
         .update(groupMembers)
         .set({ leftAt: sql`now()` })

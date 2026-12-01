@@ -55,6 +55,14 @@ export {
 export { parseRules, type Doubt, type RuleParse, type RuleParseInput } from './parse/rules';
 export { readAmount } from './parse/amount';
 export {
+  RECEIPT_PHOTO_LONG_SIDE,
+  RECEIPT_PHOTO_MAX_SIDE,
+  RECEIPT_PHOTO_MIN_SIDE,
+  RECEIPT_PHOTO_TALL_RATIO,
+  RECEIPT_PHOTO_TALL_WIDTH,
+  receiptPhotoSize,
+} from './parse/photo';
+export {
   draftFromExtraction,
   extractionFromRules,
   type DraftContext,

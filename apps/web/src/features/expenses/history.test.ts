@@ -72,6 +72,24 @@ describe('describeEntry', () => {
     );
   });
 
+  it('tells a bill added, replaced and removed apart', () => {
+    const none = snapshot({ receiptId: null });
+    const one = snapshot({ receiptId: '01900000-0000-7000-8000-0000000000f1' });
+    const two = snapshot({ receiptId: '01900000-0000-7000-8000-0000000000f2' });
+    const say = (before: unknown, after: unknown) =>
+      describeEntry(entry('transaction.updated', before, after), name, money);
+    expect(say(none, one)).toBe('Asha added a bill');
+    expect(say(one, two)).toBe('Asha changed the bill');
+    expect(say(one, none)).toBe('Asha removed the bill');
+    // An entry from before bills has no receiptId: the same as none.
+    expect(say(snapshot(), one)).toBe('Asha added a bill');
+    const lines = (before: unknown, after: unknown) =>
+      changeLines(before, after, name, money).map((l) => l.label);
+    expect(lines(none, one)).toEqual(['Bill added']);
+    expect(lines(one, two)).toEqual(['Bill replaced']);
+    expect(lines(one, none)).toEqual(['Bill removed']);
+  });
+
   it('reads removals as their own verb, not after “changed”', () => {
     const before = snapshot({ notes: 'Tip included' });
     expect(describeEntry(entry('transaction.updated', before, snapshot()), name, money)).toBe(

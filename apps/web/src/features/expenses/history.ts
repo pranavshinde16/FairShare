@@ -141,6 +141,11 @@ export function changeLines(
             : { label: 'Reference removed' },
         );
         break;
+      case 'receiptId':
+        lines.push({
+          label: change.to ? (change.from ? 'Bill replaced' : 'Bill added') : 'Bill removed',
+        });
+        break;
       case 'payers':
       case 'shares': {
         if (settlement) {
@@ -210,6 +215,12 @@ function describeChange(
       );
     case 'paymentRef':
       return change.to ? changed(`the reference to “${change.to}”`) : did('removed the reference');
+    case 'receiptId':
+      return change.to
+        ? change.from
+          ? changed('the bill')
+          : did('added a bill')
+        : did('removed the bill');
     case 'payers':
     case 'shares': {
       if (settlement) {

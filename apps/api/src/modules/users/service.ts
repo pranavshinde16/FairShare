@@ -4,6 +4,7 @@ import { AppError } from '../../http/errors';
 import { uuidv7 } from '../../lib/ids';
 import * as currencies from '../currencies/repo';
 import { withdrawDeletedUser } from '../groups/service';
+import { deleteBillFiles, markUnattachedUploads, type BillStorage } from '../receipts/bills';
 import { currencyFromAcceptLanguage, initialName } from './defaults';
 import * as repo from './repo';
 
@@ -12,7 +13,8 @@ export type AuthUserInfo = { id: string; name: string; email: string; image?: st
 
 export type UsersService = ReturnType<typeof createUsersService>;
 
-export function createUsersService(db: Db) {
+/** `bills`: the bucket for expenses' bills, so deleting an account deletes its unattached uploads. */
+export function createUsersService(db: Db, bills: BillStorage | null = null) {
   return {
     async getProfile(userId: string): Promise<Profile> {
       const row = await repo.findProfile(db, userId);
@@ -66,15 +68,21 @@ export function createUsersService(db: Db) {
      * Expenses stay, because other people's balances depend on them. Safe to run twice.
      */
     async deleteAccount(userId: string): Promise<void> {
+      // Bills on expenses stay: they're the group's record (decision 7). Uploads never attached go.
+      const deleteFiles: string[] = [];
       await withTx(db, async (tx) => {
         const person = await repo.lockUser(tx, userId);
         if (!person) return;
         if (!person.deletedAt) await withdrawDeletedUser(tx, userId);
         await repo.anonymizeUser(tx, userId);
         await repo.forgetAiInputs(tx, userId);
+        deleteFiles.push(
+          ...(await markUnattachedUploads(tx, { uploadedBy: userId }, 'discarded', new Date())),
+        );
         if (person.authUserId) await repo.deleteAuthUser(tx, person.authUserId);
         if (person.email) await repo.deletePendingCodes(tx, person.email);
       });
+      await deleteBillFiles(db, bills, deleteFiles);
     },
   };
 }

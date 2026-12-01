@@ -28,7 +28,7 @@ function PrivacyPage() {
         <li>
           <strong>What you and your groups enter:</strong> groups; the people in them, including the
           names (and email addresses, if given) of people who haven’t joined yet; expenses, payments
-          and notes; and the history of every change.
+          and notes; bills attached to expenses; and the history of every change.
         </li>
         <li>
           <strong>Signing in:</strong> a session for each device you’re signed in on, with its IP
@@ -58,8 +58,8 @@ function PrivacyPage() {
           Service providers that run FairShare, who handle data only to do that: Railway (runs the
           app) and Neon (the database), both in Singapore; Resend (sends the sign-in emails); Google
           (only if you choose to sign in with Google); Sentry (error reports, with personal details
-          removed); and, for typed expenses the app can’t read itself, Groq and Cloudflare (see
-          below).
+          removed); Cloudflare R2 (stores bills); and, for typed expenses the app can’t read itself,
+          Groq and Cloudflare (see below).
         </li>
         <li>Nobody else. FairShare doesn’t sell data, show ads, or use analytics or tracking.</li>
       </ul>
@@ -89,6 +89,27 @@ function PrivacyPage() {
         </li>
       </ul>
 
+      <h2>Bills</h2>
+      <p>
+        You can attach a bill to an expense: a photo or a PDF, up to 5 MB. A photo is resized and
+        saved again as a JPEG in your browser before it’s uploaded, which removes its location and
+        any other details stored in it. A PDF is uploaded as it is. Bills are stored privately: only
+        the people in the expense’s group can open one, and only through FairShare. Nothing reads
+        what’s on them.
+      </p>
+      <ul>
+        <li>
+          A bill is deleted for good when its expense is deleted (restoring the expense doesn’t
+          bring it back), when it’s removed from its expense or replaced, and when a payment leaves
+          everyone in the group settled up. The expenses themselves stay.
+        </li>
+        <li>A bill uploaded but never saved with an expense is deleted about a day later.</li>
+        <li>
+          If you delete your account, bills you attached stay with their expenses, because they’re
+          part of the group’s record; bills you uploaded but never attached are deleted at once.
+        </li>
+      </ul>
+
       <h2>How long it’s kept</h2>
       <p>
         For as long as you have an account. When you delete it (
@@ -107,6 +128,10 @@ function PrivacyPage() {
           them; you’re shown in them as “Deleted user”;
         </li>
         <li>sentences you typed for an AI service to read are deleted at once;</li>
+        <li>
+          bills you attached to expenses stay with them, as above; ones you never attached are
+          deleted at once;
+        </li>
         <li>copies in the database backups disappear as the backups expire, within 30 days.</li>
       </ul>
 

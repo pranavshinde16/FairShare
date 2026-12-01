@@ -1,7 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
 // The production build (API serving the web app) on its own port and database. See
-// scripts/start-server.ts. Needs `pnpm build` first, plus Postgres and Mailpit (`pnpm db:up`).
+// scripts/start-server.ts. Needs `pnpm build` first, plus Postgres, Mailpit and SeaweedFS
+// (`pnpm db:up`).
 const PORT = 3100;
 export const BASE_URL = `http://localhost:${PORT}`;
 

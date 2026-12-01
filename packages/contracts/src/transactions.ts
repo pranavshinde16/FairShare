@@ -11,6 +11,7 @@ import {
   Uuid,
   Version,
 } from './primitives';
+import { TransactionReceipt } from './receipts';
 import { MAX_PEOPLE_PER_TRANSACTION, SplitInput, SplitMethod } from './split';
 import { UserRef } from './users';
 
@@ -43,11 +44,19 @@ export const CreateExpense = z.strictObject({
   split: SplitInput,
   /** Set when the draft came from AI parsing, linking the saved expense to that request. */
   aiRequestId: z.int().min(1).optional(),
+  /** A bill uploaded for this expense (POST /groups/:groupId/receipts) and not attached yet. */
+  receiptId: Uuid.optional(),
 });
 export type CreateExpense = z.infer<typeof CreateExpense>;
 
-/** PUT /transactions/:id for an expense (with If-Match): the full expense, without the id. */
-export const UpdateExpense = CreateExpense.omit({ id: true });
+/**
+ * PUT /transactions/:id for an expense (with If-Match): the full expense, without the id. Its bill:
+ * leave `receiptId` out to keep it, send null to remove it, or another uploaded bill's ID to
+ * attach or replace.
+ */
+export const UpdateExpense = CreateExpense.omit({ id: true, receiptId: true }).extend({
+  receiptId: Uuid.nullable().optional(),
+});
 export type UpdateExpense = z.infer<typeof UpdateExpense>;
 
 // ---- settlements --------------------------------------------------------------------------------
@@ -139,6 +148,8 @@ export const ExpenseTransaction = z.object({
   shares: z.array(Line).min(1),
   paymentMethod: z.null(),
   paymentRef: z.null(),
+  /** Its bill, if one was attached; GET /receipts/:id/file serves the file while it exists. */
+  receipt: TransactionReceipt.nullable(),
 });
 export type ExpenseTransaction = z.infer<typeof ExpenseTransaction>;
 
@@ -152,6 +163,7 @@ export const SettlementTransaction = z.object({
   shares: z.tuple([Line]),
   paymentMethod: PaymentMethod,
   paymentRef: z.string().nullable(),
+  receipt: z.null(),
 });
 export type SettlementTransaction = z.infer<typeof SettlementTransaction>;
 

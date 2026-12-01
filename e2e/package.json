@@ -16,6 +16,7 @@
     "@playwright/test": "catalog:",
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
+    "aws4fetch": "catalog:",
     "eslint": "catalog:",
     "pg": "catalog:",
     "typescript": "catalog:"

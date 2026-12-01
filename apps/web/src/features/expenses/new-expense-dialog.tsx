@@ -7,6 +7,7 @@ import { uuidv7 } from '../../lib/ids';
 import { groupQuery } from '../groups/queries';
 import { currenciesQuery, meQuery } from '../profile/queries';
 import { clearHandoff, peekHandoff } from '../ai/handoff';
+import { featuresQuery } from '../bills/use-bill';
 import { expenseDrafts } from './drafts';
 import { ExpenseForm, newDraft, type ExpenseDraft } from './expense-form';
 import { draftFromExpense } from './split-draft';
@@ -20,6 +21,8 @@ export function NewExpenseDialog({ groupId, onClose }: { groupId: string; onClos
   const group = useQuery(groupQuery(groupId));
   const me = useQuery(meQuery);
   const currencies = useQuery(currenciesQuery);
+  // Bills are offered once the server says they're on; the form doesn't wait for it.
+  const features = useQuery(featuresQuery);
   // Decided once, when the form opens. A draft the server refused comes back with its ID, so a
   // retry can't create it twice.
   const [draft] = useState(() => expenseDrafts.get(groupId));
@@ -57,9 +60,15 @@ export function NewExpenseDialog({ groupId, onClose }: { groupId: string; onClos
             ...(handoff && { text: handoff.text }),
             ...(handoff?.result && { result: handoff.result }),
           }}
+          bills={{
+            original: null,
+            canAttach: features.data?.receipts ?? false,
+            ...(draft?.body.receiptId && { restoredId: draft.body.receiptId }),
+          }}
           onCancel={onClose}
-          onSubmit={(body, typed) => {
-            void save({ id, ...body }, typed);
+          onSubmit={({ receiptId, ...body }, typed) => {
+            // A new expense attaches a bill or has none: there's nothing to remove yet.
+            void save({ id, ...body, ...(receiptId && { receiptId }) }, typed);
             onClose();
           }}
         />

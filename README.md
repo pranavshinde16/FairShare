@@ -22,7 +22,8 @@ corepack enable
 pnpm install
 cp .env.example .env
 # then set AUTH_SECRET in .env, e.g. to the output of: openssl rand -base64 32
-pnpm db:up        # Postgres on localhost:5433, Mailpit inbox on http://localhost:8025
+pnpm db:up        # Postgres on localhost:5433, Mailpit inbox on http://localhost:8025,
+                  # S3-compatible storage for bills on localhost:8333
 pnpm db:migrate   # create the tables (safe to re-run)
 pnpm db:seed      # optional: the demo "Goa Trip" group (safe to re-run)
 pnpm dev          # API on http://localhost:3000, web app on http://localhost:5173

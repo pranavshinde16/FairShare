@@ -89,7 +89,9 @@ Every request passes through the same middleware, in this order (`apps/api/src/a
    `otp`, `token`, `cookie` and `authorization` wherever they appear in a logged object.
 3. **Security headers** (`http/security.ts`). A strict CSP: scripts, styles, workers and the
    manifest from our own origin only, no inline script or style element, no `eval`, no frames
-   either way, connections only to ourselves and Sentry. HSTS for a year with subdomains,
+   either way, connections only to ourselves, Sentry and (when bills are on) the bills bucket's
+   origin, for uploads. Images from ourselves, Google's profile pictures and `blob:` (a photo's
+   preview before upload). HSTS for a year with subdomains,
    `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a Permissions-Policy
    turning off camera, microphone, location, payment, USB, serial and Bluetooth. No CORS headers:
    the web app is same-origin. The end-to-end tests fail on any CSP violation.
@@ -254,6 +256,71 @@ separate chunk, loaded only when configured.
   the server saves. Each method keeps its own inputs, switching tabs starts from the current split,
   and only entries above zero are sent. Edits reopen from `splitInput` exactly as entered. The last
   single payer and equal-split participants are remembered per group on the device.
+
+## Bills
+
+People can attach a bill (a photo or a PDF, at most 5 MB, one per expense) when adding an expense,
+and add, replace or remove it when editing. Everyone active in the expense's group can see it. The
+plan and its decisions are in [docs/plans/bill-upload.md](docs/plans/bill-upload.md); setting up the
+bucket is in [docs/operations.md](docs/operations.md), section 8.
+
+- **Storage:** an S3-compatible bucket (`lib/object-store.ts`, SigV4 through `aws4fetch`,
+  path-style URLs): Cloudflare R2 on staging and production, SeaweedFS (`docker-compose.yml`)
+  locally and in CI, an in-memory store in tests. The four `STORAGE_*` variables go together;
+  without them `GET /features` says `receipts: false`, the web app hides the field, starting or
+  attaching a bill answers 503 `STORAGE_UNAVAILABLE`, and a saved bill's file answers 404.
+- **On the device** (`apps/web/src/features/bills/prepare.ts`): a photo is decoded upright, scaled
+  by core's `receiptPhotoSize` (1,600 px on the long side, wider for tall receipts; refused under
+  600 px) and saved again as a JPEG at 0.85, which drops its location and other metadata. A PDF
+  goes as it is, with its name cleaned. A photo the browser can't decode (HEIC outside Safari) is
+  refused with what to do instead.
+- **Uploading:** `POST /groups/:id/receipts {id, contentType, byteLength, fileName?}` (the device
+  makes the UUIDv7; the same body again is a replay with a fresh URL) creates the row and answers
+  with a presigned PUT to `incoming/<id>`, valid 5 minutes, that signs the type and exact length.
+  The browser PUTs the file straight to the bucket, with progress, retrying once with a fresh URL.
+  Limited to 10 a minute per person.
+- **Attaching** happens with the expense: `CreateExpense.receiptId`, or `UpdateExpense.receiptId`
+  (left out keeps the bill, `null` removes it, another ID replaces it). In the expense's database
+  transaction, with the receipt row locked, the bill must be the caller's, uploaded in this group,
+  not attached or deleted (409 `RECEIPT_UNAVAILABLE`); in the bucket with its declared type and size
+  (409 `RECEIPT_NOT_UPLOADED`); and really a JPEG (a frame header) or a PDF (`%PDF-`) (422
+  `RECEIPT_FILE_INVALID`). It's then copied to `kept/<id>` and `attached_at` is set; the incoming
+  copy is deleted after the commit, and the kept copy again if the transaction fails. Each change
+  is a new version, and the activity snapshot's `receiptId` makes the history say "added a bill",
+  "changed the bill" or "removed the bill".
+- **Every transaction carries `receipt`:** `{id, contentType, byteLength, fileName, deletedReason}`
+  or null. A deleted bill stays on its expense, so the page can say why it's gone.
+- **Serving:** `GET /receipts/:id/file` through the API, never from the bucket, so access is checked
+  on every request: the uploader until it's attached, then everyone active in the expense's group;
+  anyone else, and any deleted bill, gets 404. A photo is served with any metadata stripped again
+  (`lib/jpeg.ts`); a PDF inline with its name. Both `Cache-Control: private, max-age=300` under the
+  app's own CSP. There's no `sandbox` CSP on PDFs: Chrome won't show a PDF in a sandboxed document,
+  and the security-headers middleware sets the one policy for every response.
+- **Deleting is permanent and two-step.** The row is marked (`delete_requested_at`,
+  `deleted_reason`) in the transaction that decides it, and from then on it's never served; after
+  the commit the file is deleted and `file_deleted_at` set (`storage_key` cleared). When:
+
+  | When                                                                           | `deleted_reason`  |
+  | ------------------------------------------------------------------------------ | ----------------- |
+  | Its expense is deleted (a restore brings the expense back alone)               | `expense_deleted` |
+  | A payment recorded, edited or restored leaves every balance at 0               | `group_settled`   |
+  | The group is deleted (it must be settled first)                                | `group_settled`   |
+  | Another bill replaces it                                                       | `replaced`        |
+  | It's removed from its expense                                                  | `removed`         |
+  | Its uploader discards it (`DELETE /receipts/:id`) or their account, unattached | `discarded`       |
+  | It's never attached within 24 hours                                            | `abandoned`       |
+
+  An expense that leaves balances at zero on its own deletes nothing; only a recorded payment is
+  "settling up". Account deletion keeps the person's attached bills (the group's record).
+
+- **The sweep** (`startBillSweep`), in the server process at start and every 10 minutes, finishes
+  file deletions that failed and marks abandoned uploads. It assumes one replica. A lifecycle rule
+  on the bucket's `incoming/` (1 day) is the backstop for uploads.
+- **Claiming** a placeholder friend moves the friendship's bills with its expenses (`receipts.group_id`).
+- **Web:** "Attach bill" in the expense form uploads at once; Save waits for an upload in progress
+  and is off while one has failed (Retry or Remove). The expense page shows a photo full screen or
+  "Open PDF" in a new tab; lists show a paperclip. The state lives in `features/bills/bill-state.ts`
+  (no React). A save the server refused reopens with its bill.
 
 ## Balances
 
@@ -443,6 +510,8 @@ transaction:
   back and the owner can remove them afterwards. An owner hands over to the longest-standing
   member with an account; with none left, the group closes. Every group gets a `member.deleted`
   entry (`after: {left, newOwnerId?}`).
+- Bills they attached stay with their expenses (the group's record); uploads they never attached
+  are marked `discarded` and their files deleted after the commit.
 - The person's row is kept (transactions point at it) but cleared: name "Deleted user", no email,
   picture or UPI ID, `deleted_at` set. The auth user, its sessions, linked accounts and any pending
   sign-in code are deleted. The response clears the browser's cookies and storage.
@@ -460,6 +529,7 @@ transaction:
 | `/api/auth/*` (Better Auth)           | Its own per-IP limits, stricter on sign-in; set explicitly |
 | Sign-in codes                         | 3 per email address per 10 minutes                         |
 | Typed entry's model calls             | 10 a minute and 100 a day per user (`AI_RATE_LIMITED`)     |
+| Starting a bill upload                | 10 a minute per user (`RATE_LIMITED`)                      |
 
 Over a limit: 429 `RATE_LIMITED` with `Retry-After`. The client IP comes from
 `CLIENT_IP_HEADERS`.
@@ -514,32 +584,38 @@ Settings. Each statement in the privacy notice describes what the code does; cha
 - **CI** builds the image on every push, runs its migrations twice against a fresh Postgres, starts
   it and runs `scripts/smoke-test.sh`, the same check that runs against staging after a deploy.
   A separate job runs the end-to-end tests. One replica is required for now: the rate limits (the
-  API's and Better Auth's) keep their counts in memory.
+  API's and Better Auth's) keep their counts in memory, and the bill sweep runs in the server
+  process.
 - **Operations:** the nightly invariant check, nightly maintenance (forgetting typed sentences
   after 30 days), nightly encrypted backups and the quarterly restore test are GitHub Actions
-  workflows, described in [docs/operations.md](docs/operations.md).
+  workflows, described in [docs/operations.md](docs/operations.md), with the bills bucket's setup.
+- **Bills** are off until the `STORAGE_*` variables are set; the bucket is never backed up, by
+  design (a backup would keep deleted bills).
 - **Shutdown:** on SIGTERM the server stops accepting connections, finishes in-flight requests,
   closes the pool and flushes Sentry, or exits after 10 seconds regardless.
 
 ## Database
 
-- **Migrations** live in `packages/db/migrations`. 0000 (extensions) and 0002–0003 are hand-written
-  SQL; 0001 is generated from `src/schema` by drizzle-kit. `pnpm db:migrate` applies them and then
+- **Migrations** live in `packages/db/migrations`. 0000 (extensions), 0002–0003 and 0005 (the
+  bills table's grants) are hand-written SQL; 0001 and 0004 (`receipts`, and `transactions.receipt_id`)
+  are generated from `src/schema` by drizzle-kit. `pnpm db:migrate` applies them and then
   upserts the reference data (currencies), so every environment has the same currencies.
 - **Ledger checks at COMMIT:** deferred constraint triggers verify Σ payers = Σ shares = amount and
   the settlement shape. Violations raise `check_violation` with constraint `transaction_sums` or
   `settlement_shape`; `isLedgerInvariantError` recognizes them, and they always mean a bug.
 - **Roles:** `fairshare_app` (the API) and `fairshare_readonly` (the nightly job) are NOLOGIN group
   roles created by migration 0003. Data is soft-deleted, so the app has DELETE only on payer/share
-  rows, `direct_pairs` and Better Auth's tables, and only INSERT/SELECT on `activity_log`. Each
+  rows, `direct_pairs` and Better Auth's tables, only INSERT/SELECT on `activity_log`, and no
+  DELETE on `receipts` (a deleted bill keeps its row, with `file_deleted_at`). Each
   environment's login user is made a member outside migrations. Locally the app connects as the
   owner, which bypasses grants (but not the append-only trigger).
 - **Tests** run against real Postgres: one migrated template database per run, cloned per test file
   (`@fairshare/db/testing`). Each package that runs integration tests names its own template
   (`TEST_TEMPLATE_DATABASE`), because turbo runs packages' tests at the same time.
 - **End-to-end tests** (`e2e/`, `pnpm e2e`) run the production build (`pnpm build` first) on its own
-  database, in Chromium at desktop and phone sizes, reading sign-in codes from Mailpit. Any browser
-  console error (a CSP violation, say) fails the test.
+  database, in Chromium at desktop and phone sizes, reading sign-in codes from Mailpit and keeping
+  bills in a bucket of its own (`fairshare-e2e`) on the local SeaweedFS. Any browser console error
+  (a CSP violation, say) fails the test.
 
 ## Validation layers
 
@@ -564,9 +640,12 @@ Settings. Each statement in the privacy notice describes what the code does; cha
 | I10 | Every amount is a positive safe integer ≤ cap, never fractional                                                      | core, zod, DB CHECK                                           |
 | I11 | Activity is written for every financial mutation                                                                     | service (same DB transaction), append-only DB                 |
 | I12 | A live transaction's split input never names a claimed placeholder                                                   | claim (same DB transaction), pre-deploy repair, nightly check |
+| I13 | An expense's bill was uploaded in the expense's group                                                                | attach check, claim (same DB transaction), nightly check      |
+| I14 | A deleted expense's bill is marked for deletion                                                                      | delete (same DB transaction), nightly check                   |
 
-The nightly invariant job looks for violations of I1–I3, I6, I8 and I12. In a correct system its report
-is always empty.
+The nightly invariant job looks for violations of I1–I3, I6, I8, I12, I13 and I14, and for bill
+deletions decided over a day ago whose file is still in the bucket (`unfinishedReceiptDeletions`:
+the sweep is failing). In a correct system its report is always empty.
 
 ## Plan corrections
 
@@ -623,3 +702,7 @@ Issues found while reviewing the implementation plan, and the phase that resolve
 - **Sentry 11** (`@sentry/node`, `@sentry/react`). v11 replaced `sendDefaultPii` with
   `dataCollection`, which defaults to collecting request data; we switch it all off.
 - **pino 10** for logs, **@hono/zod-validator 0.9** for request validation (supports zod 4).
+- **aws4fetch 1.0.20** for the bills bucket: SigV4 on `fetch`, no dependencies, instead of the AWS
+  SDK. Presigned PUTs sign `content-type` and `content-length` through its `AwsV4Signer`.
+- **SeaweedFS 4.54** (`chrislusf/seaweedfs`), pinned, as the local and CI S3 stand-in for R2:
+  MinIO's free image distribution changed in 2025.

@@ -23,3 +23,7 @@ comes next.
 | 15    | [AI expense entry, LLM path](phase-15-llm-entry.md)                                 | Done        |
 | —     | [Design: Classic restyle](design-classic.md)                                        | Done        |
 | —     | [Fix: claiming leaves split_input naming the placeholder](fix-claim-split-input.md) | Done        |
+| B1    | [Bill upload: storage and database](bill-upload-b1-storage-database.md)             | Done        |
+| B2    | [Bill upload: API](bill-upload-b2-api.md)                                           | Done        |
+| B3    | [Bill upload: web](bill-upload-b3-web.md)                                           | Done        |
+| B4    | [Bill upload: docs and release](bill-upload-b4-docs.md)                             | Done        |

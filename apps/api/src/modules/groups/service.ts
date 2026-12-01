@@ -23,6 +23,12 @@ import {
   nextOwner,
   type Role,
 } from './policies';
+import {
+  deleteBillFiles,
+  markGroupBills,
+  markUnattachedUploads,
+  type BillStorage,
+} from '../receipts/bills';
 import * as repo from './repo';
 
 /** The caller's membership, as requireMembership found it. */
@@ -30,7 +36,8 @@ export type Membership = { groupId: string; kind: 'group' | 'direct'; role: Role
 
 export type GroupsService = ReturnType<typeof createGroupsService>;
 
-export function createGroupsService(db: Db) {
+/** `bills`: the bucket for expenses' bills, so deleting a group deletes its bills. */
+export function createGroupsService(db: Db, bills: BillStorage | null = null) {
   async function getGroup(groupId: string, viewerId: string): Promise<Group> {
     const group = await repo.findGroup(db, groupId);
     if (!group || group.deletedAt) throw notFound();
@@ -183,6 +190,8 @@ export function createGroupsService(db: Db) {
     async deleteGroup(me: string, membership: Membership): Promise<void> {
       if (!isEditableGroup(membership.kind)) throw directGroup();
       if (!isOwner(membership.role)) throw ownerOnly();
+      // A group is settled before it's deleted, so its bills go as they would on settling up.
+      const deleteFiles: string[] = [];
       await withTx(db, async (tx) => {
         const group = await repo.lockGroup(tx, membership.groupId);
         if (!group || group.deletedAt) throw notFound();
@@ -193,7 +202,13 @@ export function createGroupsService(db: Db) {
           );
         }
         await softDelete(tx, group.id, me, group.name);
+        const now = new Date();
+        deleteFiles.push(
+          ...(await markGroupBills(tx, group.id, 'group_settled', now)),
+          ...(await markUnattachedUploads(tx, { groupId: group.id }, 'discarded', now)),
+        );
       });
+      await deleteBillFiles(db, bills, deleteFiles);
     },
 
     /** POST /groups/:groupId/members. Someone who left is brought back. */

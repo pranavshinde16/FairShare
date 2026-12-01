@@ -1,3 +1,4 @@
+import { ApiError } from '@fairshare/api-client';
 import type { CreateExpense, Group, Transaction, TransactionPage } from '@fairshare/contracts';
 import { computeShares } from '@fairshare/core';
 import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
@@ -8,6 +9,7 @@ import { errorMessage } from '../../lib/errors';
 import { formatAmount } from '../../lib/money';
 import { afterTransactionChange } from '../../lib/invalidation';
 import { toast } from '../../lib/toast';
+import { uploadedBills } from '../bills/use-bill';
 import { expenseDrafts } from './drafts';
 import { rememberDefaults, type ExpenseDraft } from './expense-form';
 import { transactionsQuery } from './queries';
@@ -79,9 +81,18 @@ export function useCreateExpense(group: Group, meId: string, minorUnits: number)
     try {
       await saving;
       rememberDefaults(group.id, draft);
+      if (body.receiptId) uploadedBills.forget(body.receiptId);
     } catch (error) {
       queryClient.setQueryData(listKey, previous);
-      expenseDrafts.set(group.id, { body, error: errorMessage(error) });
+      // A bill the server wouldn't attach is left out of the reopened form, to be attached again.
+      const billRefused =
+        error instanceof ApiError &&
+        (error.code.startsWith('RECEIPT_') || error.code === 'STORAGE_UNAVAILABLE');
+      const { receiptId, ...rest } = body;
+      expenseDrafts.set(group.id, {
+        body: billRefused || !receiptId ? rest : { ...rest, receiptId },
+        error: errorMessage(error),
+      });
       toast(`Couldn’t save ‘${body.description}’`, {
         tone: 'error',
         durationMs: 12_000,
@@ -128,6 +139,8 @@ function optimistic(body: CreateExpense, group: Group, meId: string): Transactio
     shares,
     paymentMethod: null,
     paymentRef: null,
+    // The bill's details come back with the saved expense.
+    receipt: null,
     createdBy: me,
     updatedBy: null,
     createdAt: new Date().toISOString(),

@@ -28,3 +28,4 @@ export * from './transactions';
 export * from './balances';
 export * from './activity';
 export * from './ai';
+export * from './receipts';

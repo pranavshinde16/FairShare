@@ -7,6 +7,8 @@ import type { ActivityService } from '../activity/service';
 import { groupBalancesRoutes } from '../balances/routes';
 import type { BalancesService } from '../balances/service';
 import type { InvitesService } from '../invites/service';
+import { groupReceiptsRoutes } from '../receipts/routes';
+import type { ReceiptsService } from '../receipts/service';
 import { groupTransactionsRoutes } from '../transactions/routes';
 import type { TransactionsService } from '../transactions/service';
 import { requireMembership, type GroupEnv } from './membership';
@@ -19,12 +21,14 @@ export function groupsRoutes({
   transactions,
   balances,
   activity,
+  receipts,
 }: {
   groups: GroupsService;
   invites: InvitesService;
   transactions: TransactionsService;
   balances: BalancesService;
   activity: ActivityService;
+  receipts: ReceiptsService;
 }) {
   const scoped = new Hono<GroupEnv>()
     .use(requireMembership(groups))
@@ -53,6 +57,7 @@ export function groupsRoutes({
     .route('/', groupTransactionsRoutes(transactions))
     .route('/', groupBalancesRoutes(balances))
     .route('/', groupActivityRoutes(activity))
+    .route('/', groupReceiptsRoutes(receipts))
     .delete('/invites/:inviteId', async (c) => {
       const inviteId = Uuid.safeParse(c.req.param('inviteId'));
       if (!inviteId.success) throw notFound('No such invite in this group.');

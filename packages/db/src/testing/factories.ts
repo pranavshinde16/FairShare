@@ -6,6 +6,7 @@ import { withTx, type Db } from '../client';
 import {
   groupMembers,
   groups,
+  receipts,
   transactionPayers,
   transactions,
   transactionShares,
@@ -79,4 +80,26 @@ export async function insertTransaction(db: Db, { payers, shares, ...values }: T
     }
   });
   return id;
+}
+
+/**
+ * A bill: by default a photo just uploaded to incoming/ and not attached. Pass `attachedAt` and a
+ * kept/ key (and set the expense's receiptId) for one that's part of an expense.
+ */
+export async function insertReceipt(
+  db: Db,
+  values: Partial<typeof receipts.$inferInsert> & { groupId: string; uploadedBy: string },
+) {
+  const id = values.id ?? randomUUID();
+  const [receipt] = await db
+    .insert(receipts)
+    .values({
+      id,
+      contentType: 'image/jpeg',
+      byteLength: 480_000,
+      storageKey: `incoming/${id}`,
+      ...values,
+    })
+    .returning();
+  return receipt!;
 }

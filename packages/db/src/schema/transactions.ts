@@ -15,6 +15,7 @@ import {
 import { aiRequests } from './ai';
 import { createdAt, currencyCode, money, timestamptz } from './columns';
 import { groups } from './groups';
+import { receipts } from './receipts';
 import { currencies, users } from './users';
 
 /**
@@ -49,6 +50,10 @@ export const transactions = pgTable(
       .notNull()
       .default('manual'),
     aiRequestId: bigint('ai_request_id', { mode: 'number' }).references(() => aiRequests.id),
+    /** The expense's bill (docs/plans/bill-upload.md): one per expense, one expense per bill. */
+    receiptId: uuid('receipt_id')
+      .unique()
+      .references(() => receipts.id),
     version: integer('version').notNull().default(1),
     createdBy: uuid('created_by')
       .notNull()
@@ -83,6 +88,7 @@ export const transactions = pgTable(
        OR (${t.type} = 'settlement' AND ${t.splitMethod} IS NULL AND ${t.splitInput} IS NULL AND ${t.paymentMethod} IS NOT NULL)`,
     ),
     check('transactions_deleted_fields', sql`(${t.deletedAt} IS NULL) = (${t.deletedBy} IS NULL)`),
+    check('transactions_receipt_expense', sql`${t.receiptId} IS NULL OR ${t.type} = 'expense'`),
     index('tx_group_feed')
       .on(t.groupId, t.occurredOn.desc().nullsFirst(), t.id.desc().nullsFirst())
       .where(sql`${t.deletedAt} IS NULL`),

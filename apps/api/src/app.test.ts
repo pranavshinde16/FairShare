@@ -92,7 +92,7 @@ describe('security headers', () => {
       const { headers } = await app.request(path);
       expect(headers.get('Content-Security-Policy')).toBe(
         "default-src 'self'; script-src 'self'; style-src 'self'; " +
-          "img-src 'self' https://*.googleusercontent.com; connect-src 'self' https://*.sentry.io; " +
+          "img-src 'self' blob: https://*.googleusercontent.com; connect-src 'self' https://*.sentry.io; " +
           "worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; " +
           "base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
       );
@@ -106,6 +106,15 @@ describe('security headers', () => {
       // No CORS: the web app is same-origin, so no other site may read responses.
       expect(headers.get('Access-Control-Allow-Origin')).toBeNull();
     }
+  });
+
+  it('let the browser upload bills to the bucket, and nowhere else, once it’s set up', async () => {
+    const { app } = testApp({ uploadOrigin: 'https://account.r2.cloudflarestorage.com' });
+    const csp = (await app.request('/api/health')).headers.get('Content-Security-Policy');
+    expect(csp).toContain(
+      "connect-src 'self' https://*.sentry.io https://account.r2.cloudflarestorage.com;",
+    );
+    expect(csp).toContain("img-src 'self' blob: https://*.googleusercontent.com;");
   });
 });
 

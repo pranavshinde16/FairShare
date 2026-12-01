@@ -51,6 +51,11 @@ export const ERROR_COPY: Record<ApiErrorCode, string> = {
   // Typed entry, server side.
   AI_RATE_LIMITED: 'Try again in a minute.',
   AI_UNAVAILABLE: 'Couldn’t fully understand. Please check the details.',
+  // Bills.
+  RECEIPT_NOT_UPLOADED: 'The bill didn’t finish uploading. Try attaching it again.',
+  RECEIPT_UNAVAILABLE: 'That bill can’t be used here any more. Attach it again.',
+  RECEIPT_FILE_INVALID: 'That file couldn’t be read as a photo or PDF. Try another one.',
+  STORAGE_UNAVAILABLE: 'Bills can’t be attached right now. Save without one and add it later.',
 };
 
 const FALLBACK = 'Something went wrong. Try again.';

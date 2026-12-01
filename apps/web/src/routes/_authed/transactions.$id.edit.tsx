@@ -8,6 +8,7 @@ import { ErrorState } from '../../components/common/error-state';
 import { Button } from '../../components/ui/button';
 import { Dialog } from '../../components/ui/dialog';
 import { balancesQuery } from '../../features/balances/queries';
+import { featuresQuery, uploadedBills } from '../../features/bills/use-bill';
 import {
   draftFromTransaction,
   ExpenseForm,
@@ -42,6 +43,7 @@ function EditTransaction() {
   const tx = useQuery(transactionQuery(id));
   const me = useQuery(meQuery);
   const currencies = useQuery(currenciesQuery);
+  const features = useQuery(featuresQuery);
   const group = useQuery({ ...groupQuery(tx.data?.groupId ?? ''), enabled: !!tx.data });
   const balances = useQuery({
     ...balancesQuery(tx.data?.groupId ?? ''),
@@ -154,12 +156,16 @@ function EditTransaction() {
           onCancel={close}
           busy={busy}
           error={error}
+          bills={{ original: data.receipt, canAttach: features.data?.receipts ?? false }}
           onSubmit={(body) => {
             setBusy(true);
             setError(null);
             api
               .updateExpense(data.id, data.version, body)
-              .then(saved)
+              .then((result) => {
+                if (body.receiptId) uploadedBills.forget(body.receiptId);
+                return saved(result);
+              })
               .catch((err: unknown) => {
                 if (!conflicted(err)) setError(errorMessage(err));
               })

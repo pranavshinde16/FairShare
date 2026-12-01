@@ -26,5 +26,27 @@ services:
       - '1025:1025' # SMTP
       - '8025:8025' # web UI
 
+  # Expense bills (photos and PDFs): S3-compatible, standing in for Cloudflare R2. Pinned: MinIO
+  # stopped publishing free images in October 2025. The bucket is created on start
+  # (docker/seaweedfs). Browsers may upload from the Vite dev server, the local production build and
+  # the e2e server.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.54
+    entrypoint: ['/bin/sh', '/etc/fairshare/start.sh']
+    environment:
+      BUCKET: fairshare-receipts
+      ALLOWED_ORIGINS: http://localhost:5173,http://localhost:3000,http://localhost:3100
+    ports:
+      - '8333:8333' # S3 API
+    volumes:
+      - seaweedfs-data:/data
+      - ./docker/seaweedfs:/etc/fairshare:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'test -f /tmp/ready']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
 volumes:
   postgres-data:
+  seaweedfs-data:

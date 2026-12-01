@@ -51,6 +51,12 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+
+      # The S3-compatible store for bills, for the object store's test. Started from
+      # docker-compose.yml because it needs its start script, which a service container can't run.
+      - name: Start local object storage
+        run: docker compose up -d --wait seaweedfs
+
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
@@ -155,6 +161,11 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+
+      # Where the e2e server keeps bills (see the check job).
+      - name: Start local object storage
+        run: docker compose up -d --wait seaweedfs
+
       - run: pnpm build
       - run: pnpm --filter @fairshare/e2e exec playwright install --with-deps chromium
       - run: pnpm e2e

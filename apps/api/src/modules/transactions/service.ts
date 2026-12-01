@@ -10,6 +10,7 @@ import {
   type TransactionHistory,
   type TransactionListQuery,
   type TransactionPage,
+  type TransactionReceipt,
   type UserRef,
 } from '@fairshare/contracts';
 import {
@@ -24,8 +25,8 @@ import {
   type SplitInput,
   type TransactionSnapshot,
 } from '@fairshare/core';
-import { aiRequests, findPgError, withTx, type Db, type Tx } from '@fairshare/db';
-import { and, eq } from 'drizzle-orm';
+import { aiRequests, findPgError, receipts, withTx, type Db, type Tx } from '@fairshare/db';
+import { and, eq, inArray } from 'drizzle-orm';
 import { AppError } from '../../http/errors';
 import { parseBody } from '../../http/validate';
 import { presentEntries } from '../activity/present';
@@ -33,6 +34,13 @@ import { recordActivity } from '../activity/record';
 import * as activityRepo from '../activity/repo';
 import * as groupsRepo from '../groups/repo';
 import { invalid, type Membership } from '../groups/service';
+import {
+  attachBill,
+  deleteBillFiles,
+  markBillsDeleted,
+  markBillsIfSettled,
+  type BillStorage,
+} from '../receipts/bills';
 import * as repo from './repo';
 
 export type TransactionsService = ReturnType<typeof createTransactionsService>;
@@ -53,10 +61,33 @@ const NOUN: Record<TransactionType, string> = { expense: 'expense', settlement: 
 
 const NOT_FOUND_MESSAGE = 'This doesn’t exist, or you’re not in its group.';
 
+/** What a write leaves to do once its transaction has committed, or if it didn't. */
+type AfterCommit = {
+  deleteFiles: string[];
+  committed: (() => Promise<void>)[];
+  rolledBack: (() => Promise<void>)[];
+};
+const afterCommit = (): AfterCommit => ({ deleteFiles: [], committed: [], rolledBack: [] });
+
 /**
  * `clock` is injectable so tests can pin "today" (the latest allowed date is today + 365 days).
+ * `bills` is the bucket for expenses' bills, null when bills are off.
  */
-export function createTransactionsService(db: Db, clock: () => Date = () => new Date()) {
+export function createTransactionsService(
+  db: Db,
+  clock: () => Date = () => new Date(),
+  bills: BillStorage | null = null,
+) {
+  /** Runs a write's follow-ups: its bills' files deleted, spare copies cleared. Never throws. */
+  async function settle(after: AfterCommit, ok: boolean) {
+    if (!ok) {
+      for (const undo of after.rolledBack) await undo();
+      return;
+    }
+    for (const done of after.committed) await done();
+    await deleteBillFiles(db, bills, after.deleteFiles);
+  }
+
   /** The transaction, if the caller is an active member of its (live) group; otherwise 404. */
   async function access(handle: Db | Tx, me: string, id: string) {
     const row = await repo.findTransaction(handle, id);
@@ -73,7 +104,32 @@ export function createTransactionsService(db: Db, clock: () => Date = () => new 
     );
     const ids = rows.flatMap((r) => [r.createdBy, ...(r.updatedBy ? [r.updatedBy] : [])]);
     const people = await repo.people(db, ids);
-    return rows.map((row) => toTransaction(row, lines.get(row.id)!, people, me));
+    const receiptIds = rows.flatMap((r) => (r.receiptId ? [r.receiptId] : []));
+    const receiptRows = new Map(
+      receiptIds.length === 0
+        ? []
+        : (
+            await db
+              .select({
+                id: receipts.id,
+                contentType: receipts.contentType,
+                byteLength: receipts.byteLength,
+                fileName: receipts.fileName,
+                deletedReason: receipts.deletedReason,
+              })
+              .from(receipts)
+              .where(inArray(receipts.id, receiptIds))
+          ).map((r) => [r.id, r] as const),
+    );
+    return rows.map((row) =>
+      toTransaction(
+        row,
+        lines.get(row.id)!,
+        people,
+        me,
+        row.receiptId ? (receiptRows.get(row.receiptId) ?? null) : null,
+      ),
+    );
   }
 
   async function one(id: string, me: string): Promise<Transaction> {
@@ -123,9 +179,10 @@ export function createTransactionsService(db: Db, clock: () => Date = () => new 
     groupId: string,
     input: UpdateExpense,
     stored?: StoredSplit,
+    receiptId: string | null = null,
   ) {
     await checkAgainstGroup(tx, groupId, 'expense', { ...input, people: peopleIn(input) });
-    return prepareExpense(id, input, stored);
+    return prepareExpense(id, input, stored, receiptId);
   }
 
   async function prepareSettlementForGroup(
@@ -155,6 +212,8 @@ export function createTransactionsService(db: Db, clock: () => Date = () => new 
     type: TransactionType,
     write: (tx: Tx) => Promise<{ prepared: Prepared; extra?: Partial<repo.NewTransactionRow> }>,
     isReplay: (stored: TransactionSnapshot) => boolean,
+    /** In the same transaction, once the rows and activity are written. */
+    after?: (tx: Tx) => Promise<void>,
   ): Promise<{ transaction: Transaction; created: boolean }> {
     const replay = async () => {
       const existing = await repo.findTransaction(db, id);
@@ -187,6 +246,7 @@ export function createTransactionsService(db: Db, clock: () => Date = () => new 
           entityId: id,
           after: prepared.snapshot,
         });
+        await after?.(tx);
       });
     } catch (error) {
       // Two requests with the same new ID at once: the loser hits the primary key.
@@ -205,6 +265,8 @@ export function createTransactionsService(db: Db, clock: () => Date = () => new 
     id: string,
     ifMatch: number,
     prepare: (tx: Tx, row: repo.TransactionRow, lines: repo.TransactionLines) => Promise<Prepared>,
+    /** In the same transaction, once a real change is written (not for a no-op). */
+    afterWrite?: (tx: Tx) => Promise<void>,
   ): Promise<Transaction> {
     await withTx(db, async (tx) => {
       const row = await lockedForWrite(tx, me, id, ifMatch);
@@ -230,6 +292,7 @@ export function createTransactionsService(db: Db, clock: () => Date = () => new 
         before,
         after: after.snapshot,
       });
+      await afterWrite?.(tx);
     });
     return one(id.toLowerCase(), me);
   }
@@ -254,23 +317,50 @@ export function createTransactionsService(db: Db, clock: () => Date = () => new 
       input: CreateExpense,
     ): Promise<{ transaction: Transaction; created: boolean }> {
       const id = input.id.toLowerCase();
-      return create(
-        me,
-        membership.groupId,
-        id,
-        'expense',
-        async (tx) => {
-          await checkAiRequest(tx, me, input.aiRequestId);
-          return {
-            prepared: await prepareExpenseForGroup(tx, id, membership.groupId, input),
-            extra: {
-              source: input.aiRequestId === undefined ? 'manual' : 'ai_text',
-              aiRequestId: input.aiRequestId ?? null,
-            },
-          };
-        },
-        (stored) => sameAs(stored, () => prepareExpense(id, input)),
-      );
+      const receiptId = input.receiptId?.toLowerCase() ?? null;
+      const after = afterCommit();
+      let result: { transaction: Transaction; created: boolean } | undefined;
+      try {
+        result = await create(
+          me,
+          membership.groupId,
+          id,
+          'expense',
+          async (tx) => {
+            await checkAiRequest(tx, me, input.aiRequestId);
+            const prepared = await prepareExpenseForGroup(
+              tx,
+              id,
+              membership.groupId,
+              input,
+              undefined,
+              receiptId,
+            );
+            if (receiptId) {
+              const attached = await attachBill(tx, bills, {
+                me,
+                groupId: membership.groupId,
+                receiptId,
+                now: clock(),
+              });
+              after.committed.push(attached.committed);
+              after.rolledBack.push(attached.rolledBack);
+            }
+            return {
+              prepared,
+              extra: {
+                source: input.aiRequestId === undefined ? 'manual' : 'ai_text',
+                aiRequestId: input.aiRequestId ?? null,
+              },
+            };
+          },
+          (stored) => sameAs(stored, () => prepareExpense(id, input, undefined, receiptId)),
+        );
+        return result;
+      } finally {
+        // A replay, or a concurrent create that won, wrote nothing here.
+        await settle(after, result?.created === true);
+      }
     },
 
     /**
@@ -284,6 +374,8 @@ export function createTransactionsService(db: Db, clock: () => Date = () => new 
       input: CreateSettlement,
     ): Promise<{ transaction: Transaction; created: boolean }> {
       const id = input.id.toLowerCase();
+      // A payment that settles the group deletes its bills (decision 6).
+      const deleteFiles: string[] = [];
       return create(
         me,
         membership.groupId,
@@ -293,7 +385,10 @@ export function createTransactionsService(db: Db, clock: () => Date = () => new 
           prepared: await prepareSettlementForGroup(tx, id, membership.groupId, input),
         }),
         (stored) => sameAs(stored, () => prepareSettlement(id, input)),
-      );
+        async (tx) => {
+          deleteFiles.push(...(await markBillsIfSettled(tx, membership.groupId, clock())));
+        },
+      ).finally(() => deleteBillFiles(db, bills, deleteFiles));
     },
 
     /** GET /transactions/:id, deleted ones included (so they can be restored). */
@@ -341,29 +436,78 @@ export function createTransactionsService(db: Db, clock: () => Date = () => new 
       const { row } = await access(db, me, id.toLowerCase());
       if (row.type === 'settlement') {
         const input = parseBody(UpdateSettlement, body);
-        return edit(me, id, ifMatch, (tx, locked) =>
-          prepareSettlementForGroup(tx, locked.id, locked.groupId, input),
-        );
+        const deleteFiles: string[] = [];
+        return edit(
+          me,
+          id,
+          ifMatch,
+          (tx, locked) => prepareSettlementForGroup(tx, locked.id, locked.groupId, input),
+          async (tx) => {
+            deleteFiles.push(...(await markBillsIfSettled(tx, row.groupId, clock())));
+          },
+        ).finally(() => deleteBillFiles(db, bills, deleteFiles));
       }
       const input = parseBody(UpdateExpense, body);
-      return edit(me, id, ifMatch, async (tx, locked, lines) => {
-        await checkAiRequest(tx, me, input.aiRequestId);
-        return prepareExpenseForGroup(tx, locked.id, locked.groupId, input, {
-          amount: locked.amount,
-          splitInput: locked.splitInput as SplitInput | null,
-          shares: lines.shares,
+      const after = afterCommit();
+      let ok = false;
+      try {
+        const saved = await edit(me, id, ifMatch, async (tx, locked, lines) => {
+          await checkAiRequest(tx, me, input.aiRequestId);
+          // Its bill: left out keeps it, null removes it, another ID attaches or replaces.
+          const current = locked.receiptId;
+          const wanted =
+            input.receiptId === undefined ? current : (input.receiptId?.toLowerCase() ?? null);
+          if (wanted !== current) {
+            if (wanted) {
+              const attached = await attachBill(tx, bills, {
+                me,
+                groupId: locked.groupId,
+                receiptId: wanted,
+                now: clock(),
+              });
+              after.committed.push(attached.committed);
+              after.rolledBack.push(attached.rolledBack);
+            }
+            if (current) {
+              const reason = wanted ? 'replaced' : 'removed';
+              after.deleteFiles.push(...(await markBillsDeleted(tx, [current], reason, clock())));
+            }
+          }
+          return prepareExpenseForGroup(
+            tx,
+            locked.id,
+            locked.groupId,
+            input,
+            {
+              amount: locked.amount,
+              splitInput: locked.splitInput as SplitInput | null,
+              shares: lines.shares,
+            },
+            wanted,
+          );
         });
-      });
+        ok = true;
+        return saved;
+      } finally {
+        await settle(after, ok);
+      }
     },
 
     /** DELETE /transactions/:id with If-Match: a soft delete; balances drop it at once. */
     async deleteTransaction(me: string, id: string, ifMatch: number): Promise<DeletedTransaction> {
-      return withTx(db, async (tx) => {
+      // Deleting an expense deletes its bill for good (decision 5); restoring doesn't bring it back.
+      const deleteFiles: string[] = [];
+      const deleted = await withTx(db, async (tx) => {
         const row = await lockedForWrite(tx, me, id, ifMatch);
         if (row.deletedAt) {
           return { id: row.id, version: row.version, deletedAt: row.deletedAt.toISOString() };
         }
         const lines = (await repo.linesFor(tx, [row.id])).get(row.id)!;
+        if (row.receiptId) {
+          deleteFiles.push(
+            ...(await markBillsDeleted(tx, [row.receiptId], 'expense_deleted', clock())),
+          );
+        }
         const deleted = await repo.softDelete(tx, row.id, row.version + 1, me);
         await recordActivity(tx, {
           groupId: row.groupId,
@@ -379,6 +523,8 @@ export function createTransactionsService(db: Db, clock: () => Date = () => new 
           deletedAt: deleted.deletedAt!.toISOString(),
         };
       });
+      await deleteBillFiles(db, bills, deleteFiles);
+      return deleted;
     },
 
     /**
@@ -386,6 +532,8 @@ export function createTransactionsService(db: Db, clock: () => Date = () => new 
      * member (MEMBER_INACTIVE otherwise): the ledger can't hold debts for people who left.
      */
     async restoreTransaction(me: string, id: string, ifMatch: number): Promise<Transaction> {
+      // A restored payment can settle the group too (decision 6).
+      const deleteFiles: string[] = [];
       await withTx(db, async (tx) => {
         const row = await lockedForWrite(tx, me, id, ifMatch);
         if (!row.deletedAt) return;
@@ -410,7 +558,11 @@ export function createTransactionsService(db: Db, clock: () => Date = () => new 
           entityId: row.id,
           after: snapshotOf(row, lines),
         });
+        if (row.type === 'settlement') {
+          deleteFiles.push(...(await markBillsIfSettled(tx, row.groupId, clock())));
+        }
       });
+      await deleteBillFiles(db, bills, deleteFiles);
       return one(id.toLowerCase(), me);
     },
 
@@ -457,7 +609,12 @@ export type StoredSplit = { amount: number; splitInput: SplitInput | null; share
  * placeholder is claimed, since the claimer's ID can sort differently and rounding ties go by
  * position. Keeping them makes an unchanged edit a no-op and never moves money silently.
  */
-export function prepareExpense(id: string, input: UpdateExpense, stored?: StoredSplit): Prepared {
+export function prepareExpense(
+  id: string,
+  input: Omit<UpdateExpense, 'receiptId'>,
+  stored?: StoredSplit,
+  receiptId: string | null = null,
+): Prepared {
   const payers = validatePayers(input.amount, input.payers.map(lower));
   const split = lowerSplit(input.split);
   const computed = computeShares(input.amount, split, id);
@@ -485,6 +642,7 @@ export function prepareExpense(id: string, input: UpdateExpense, stored?: Stored
     splitInput: split,
     payers,
     shares,
+    receiptId,
   });
   return { snapshot, lines: { payers: snapshot.payers, shares: snapshot.shares } };
 }
@@ -553,10 +711,9 @@ export function snapshotOf(
     splitInput: row.splitInput as SplitInput | null,
     payers: lines.payers,
     shares: lines.shares,
-    ...(row.type === 'settlement' && {
-      paymentMethod: row.paymentMethod!,
-      paymentRef: row.paymentRef,
-    }),
+    ...(row.type === 'settlement'
+      ? { paymentMethod: row.paymentMethod!, paymentRef: row.paymentRef }
+      : { receiptId: row.receiptId }),
   });
 }
 
@@ -570,6 +727,7 @@ const columnsOf = (s: TransactionSnapshot) => ({
   splitInput: s.splitInput,
   paymentMethod: s.paymentMethod ?? null,
   paymentRef: s.paymentRef ?? null,
+  receiptId: s.receiptId ?? null,
 });
 
 function toTransaction(
@@ -577,6 +735,7 @@ function toTransaction(
   lines: repo.TransactionLines,
   people: Map<string, repo.PersonRow>,
   me: string,
+  receipt: TransactionReceipt | null,
 ): Transaction {
   const sum = (list: { userId: string; amount: number }[]) =>
     list.filter((l) => l.userId === me).reduce((total, l) => total + l.amount, 0);
@@ -606,6 +765,7 @@ function toTransaction(
       shares: [lines.shares[0]!],
       paymentMethod: row.paymentMethod!,
       paymentRef: row.paymentRef,
+      receipt: null,
     };
   }
   return {
@@ -617,6 +777,7 @@ function toTransaction(
     shares: lines.shares,
     paymentMethod: null,
     paymentRef: null,
+    receipt,
   };
 }
 

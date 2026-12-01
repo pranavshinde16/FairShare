@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "fairshare-dev",
+      "credentials": [{ "accessKey": "fairshare", "secretKey": "fairshare-local-only" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

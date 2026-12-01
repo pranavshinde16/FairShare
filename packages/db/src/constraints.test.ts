@@ -12,6 +12,8 @@ import {
   groupMembers,
   groups,
   invites,
+  MAX_RECEIPT_BYTES,
+  receipts,
   transactionPayers,
   transactions,
   users,
@@ -19,6 +21,7 @@ import {
 import {
   createTestDatabase,
   insertGroup,
+  insertReceipt,
   insertTransaction,
   insertUser,
   type TestDatabase,
@@ -335,4 +338,81 @@ describe('ai_requests', () => {
     [{ inputTokens: -1 }, 'ai_requests_usage_non_negative'],
     [{ costMicros: -5 }, 'ai_requests_usage_non_negative'],
   ])('rejects %j', (values, constraint) => violates(request(values), constraint));
+});
+
+describe('receipts (bills)', () => {
+  const bill = (values: Partial<typeof receipts.$inferInsert> = {}) =>
+    insertReceipt(t.db, { groupId, uploadedBy: a, ...values });
+  const now = new Date();
+
+  it('accepts every stage of a bill’s life', async () => {
+    await bill({ byteLength: MAX_RECEIPT_BYTES });
+    await bill({ contentType: 'application/pdf', fileName: 'Amazon order.pdf' });
+    const attached = await bill({ attachedAt: now });
+    await t.db
+      .update(receipts)
+      .set({ storageKey: `kept/${attached.id}` })
+      .where(eq(receipts.id, attached.id));
+    await bill({ deleteRequestedAt: now, deletedReason: 'group_settled' });
+    await bill({
+      storageKey: null,
+      deleteRequestedAt: now,
+      deletedReason: 'expense_deleted',
+      fileDeletedAt: now,
+    });
+  });
+
+  it.each<[Partial<typeof receipts.$inferInsert>, string]>([
+    [{ contentType: 'image/png' as 'image/jpeg' }, 'receipts_content_type'],
+    [{ byteLength: 0 }, 'receipts_byte_length'],
+    [{ byteLength: MAX_RECEIPT_BYTES + 1 }, 'receipts_byte_length'],
+    [{ fileName: '' }, 'receipts_file_name'],
+    [{ fileName: 'x'.repeat(121) }, 'receipts_file_name'],
+    [{ deleteRequestedAt: now, deletedReason: 'lost' as 'removed' }, 'receipts_deleted_reason'],
+    // A reason exactly when deleting was decided.
+    [{ deleteRequestedAt: now }, 'receipts_delete_requested'],
+    [{ deletedReason: 'removed' }, 'receipts_delete_requested'],
+    // The file goes only after deleting was decided.
+    [{ storageKey: null, fileDeletedAt: now }, 'receipts_file_deleted'],
+    // The key is gone exactly when the file is.
+    [{ storageKey: null }, 'receipts_storage_key'],
+    [
+      { deleteRequestedAt: now, deletedReason: 'removed', fileDeletedAt: now },
+      'receipts_storage_key',
+    ],
+  ])('rejects %j', (values, constraint) => violates(bill(values), constraint));
+
+  it('keeps storage keys unique and bills in a real group', async () => {
+    const first = await bill();
+    await violates(bill({ storageKey: first.storageKey }), 'receipts_storage_key_unique');
+    await violates(bill({ groupId: randomUUID() }), 'receipts_group_id_groups_id_fk');
+  });
+
+  it('attaches a bill to one expense only, never to a settlement', async () => {
+    const receipt = await bill({ attachedAt: now });
+    const expense = (receiptId: string) =>
+      insertTransaction(t.db, {
+        groupId,
+        createdBy: a,
+        amount: 100,
+        payers: [{ userId: a, amount: 100 }],
+        shares: [{ userId: b, amount: 100 }],
+        receiptId,
+      });
+    await expense(receipt.id);
+    await violates(expense(receipt.id), 'transactions_receipt_id_unique');
+    await violates(
+      insertTransaction(t.db, {
+        groupId,
+        createdBy: a,
+        type: 'settlement',
+        amount: 50,
+        payers: [{ userId: b, amount: 50 }],
+        shares: [{ userId: a, amount: 50 }],
+        receiptId: (await bill()).id,
+      }),
+      'transactions_receipt_expense',
+    );
+    await violates(expense(randomUUID()), 'transactions_receipt_id_receipts_id_fk');
+  });
 });

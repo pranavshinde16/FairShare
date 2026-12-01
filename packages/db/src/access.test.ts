@@ -149,6 +149,7 @@ describe('privilege matrix', () => {
       groups: noDelete,
       invites: noDelete,
       ledger: 'SELECT',
+      receipts: noDelete,
       transaction_payers: all,
       transaction_shares: all,
       transactions: noDelete,
@@ -158,7 +159,7 @@ describe('privilege matrix', () => {
 
   it('fairshare_readonly can only SELECT, everywhere', async () => {
     const grants = await grantsFor('fairshare_readonly');
-    expect(Object.keys(grants)).toHaveLength(16);
+    expect(Object.keys(grants)).toHaveLength(17);
     for (const privileges of Object.values(grants)) expect(privileges).toBe('SELECT');
   });
 

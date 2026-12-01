@@ -6,3 +6,4 @@ export * from './groups';
 export * from './transactions';
 export * from './activity';
 export * from './ai';
+export * from './receipts';

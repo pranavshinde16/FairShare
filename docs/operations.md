@@ -1,8 +1,9 @@
 # Operations
 
-How FairShare's database is checked and backed up, and how to restore it. Everything here runs from
-GitHub Actions on a schedule, and each part stays off until you switch it on, so nothing touches a
-database that hasn't been set up for it.
+How FairShare's database is checked and backed up, and how to restore it, and how the services
+around it (AI providers, the bills bucket) are set up. The scheduled parts run from GitHub Actions,
+and each stays off until you switch it on, so nothing touches a database that hasn't been set up
+for it.
 
 **Passwords, connection strings, access keys and the backup passphrase go only into GitHub's
 Secrets and the provider dashboards, never into the repository or a chat.** The repository is
@@ -14,6 +15,7 @@ public, and so are its Actions logs: the jobs print counts only, never data.
 | Maintenance (forgetting)        | `.github/workflows/nightly.yml`                                  | Every night, 03:00 India time      |
 | Database backup                 | `.github/workflows/nightly.yml`                                  | Every night, 03:00 India time      |
 | Restore test                    | `.github/workflows/restore-test.yml`                             | 1 January, April, July and October |
+| Bill sweep (section 8)          | The API server's own process (`modules/receipts/bills.ts`)       | At start, then every 10 minutes    |
 | Scripts behind them             | `scripts/backup/`, `packages/db/src/scripts/check-invariants.ts` | Also runnable by hand              |
 
 GitHub emails a failed scheduled run to whoever last changed the workflow file. That email is the
@@ -21,10 +23,18 @@ alert: a failure means look today.
 
 ## 1. The nightly invariant check
 
-It reads the database for anything that should be impossible: a transaction whose payers or shares
-don't add up to its amount (I1–I3), a group whose balances don't sum to zero (I6), and a live
-transaction written after someone in it left the group (I8). In a correct system all three are
-always zero.
+It reads the database for anything that should be impossible (ARCHITECTURE.md, "Financial
+invariants"). In a correct system every count is always zero.
+
+| Count                        | Finds                                                                          | Invariant |
+| ---------------------------- | ------------------------------------------------------------------------------ | --------- |
+| `transactionSums`            | A transaction whose payers or shares don't add up to its amount                | I1–I3     |
+| `groupNets`                  | A group whose balances don't sum to zero in some currency                      | I6        |
+| `inactiveMembers`            | A live transaction written after someone in it left the group                  | I8        |
+| `claimedInSplitInput`        | A live expense whose split input still names a claimed placeholder             | I12       |
+| `receiptLinks`               | An expense whose bill was uploaded in another group                            | I13       |
+| `deletedExpenseReceipts`     | A deleted expense whose bill wasn't marked for deletion                        | I14       |
+| `unfinishedReceiptDeletions` | A bill whose deletion was decided over a day ago and whose file is still there | —         |
 
 ### Set it up
 
@@ -44,7 +54,7 @@ always zero.
    - Variable `INVARIANT_CHECK_ENABLED`: `true`.
 
 3. **Try it now:** Actions → Nightly → Run workflow. The job prints one line such as
-   `{"transactionSums":0,"groupNets":0,"inactiveMembers":0,"claimedInSplitInput":0}`.
+   `{"checkedAt":"2026-12-01T21:30:04.512Z","transactionSums":0,"groupNets":0,"inactiveMembers":0,"claimedInSplitInput":0,"receiptLinks":0,"deletedExpenseReceipts":0,"unfinishedReceiptDeletions":0}`.
 
 ### When it finds something
 
@@ -60,12 +70,28 @@ the data by hand first. Record what was found, find how it was written (the tran
 `GET /transactions/:id/history`, and the server logs around its `created_at` or `updated_at`), and
 fix the cause.
 
-One exception has a ready repair: `claimedInSplitInput` (I12) counts expenses whose split input
-still names a placeholder someone has claimed. The pre-deploy step repairs those on every deploy
-(`node dist/migrate.js` prints `Split inputs naming a claimed placeholder: N repaired.`), so a
-finding after a deploy means a claim path that skips `rewriteSplitInputs`. To repair without
-deploying, run `pnpm --filter @fairshare/api repair:split-inputs` with `MIGRATION_DATABASE_URL`
-(the owner role) set.
+What each count means when it isn't zero:
+
+- **`transactionSums`, `groupNets`, `inactiveMembers`:** a bug in how money was written. Follow
+  the steps above; balances shown to people may be wrong until it's fixed.
+- **`claimedInSplitInput` (I12)** has a ready repair. The pre-deploy step repairs these on every
+  deploy (`node dist/migrate.js` prints `Split inputs naming a claimed placeholder: N repaired.`),
+  so a finding after a deploy means a claim path that skips `rewriteSplitInputs`. To repair
+  without deploying, run `pnpm --filter @fairshare/api repair:split-inputs` with
+  `MIGRATION_DATABASE_URL` (the owner role) set.
+- **`receiptLinks` (I13):** a bill attached to an expense in a group other than the one it was
+  uploaded to, so people who shouldn't may see it. Attaching checks the group, and a claim that
+  moves expenses between friendships moves their bills (`claims/merge.ts`); look for a path that
+  moves expenses without them. Until it's fixed, removing the bill from the expense (an edit)
+  takes it out of view.
+- **`deletedExpenseReceipts` (I14):** an expense was deleted but its bill wasn't marked, so its
+  file is still kept, against the privacy notice. Deleting an expense marks its bill in the same
+  transaction; look for a path that sets `transactions.deleted_at` without
+  `markBillsDeleted`. The bill is already hidden with its expense; restoring the expense shows it
+  again until the cause is fixed.
+- **`unfinishedReceiptDeletions`:** the bill sweep is failing, so files that should be gone are
+  still in the bucket (they're never served once marked). Check the bucket's credentials and the
+  server logs: section 8, "When deletions fail".
 
 ## 2. Nightly backups
 
@@ -244,7 +270,130 @@ another model, or after any change to `modules/ai/prompts/`:
 - **How it's doing:** `ai_requests` rows by outcome and provider, and the share of `ok` requests that
   an expense points back to (`transactions.ai_request_id`).
 
-## 8. Other settings
+## 8. Bills on Cloudflare R2
+
+Photos and PDFs of bills attached to expenses are kept in an S3-compatible bucket: Cloudflare R2 on
+staging and production, SeaweedFS from `docker-compose.yml` locally and in CI (ARCHITECTURE.md,
+"Bills"). Without the `STORAGE_*` variables, bills are off: the app doesn't offer them, and
+everything else works.
+
+Browsers upload straight to the bucket with a URL the API signs for one file, its type and its
+exact size, valid for 5 minutes. The API copies an upload from `incoming/<id>` to `kept/<id>` when
+it's attached to an expense, serves it to the expense's group itself, and deletes it from the
+bucket when the rules in the privacy notice say so.
+
+### Set it up
+
+1. **A bucket of its own.** In the Cloudflare dashboard, **R2 → Create bucket**: `fairshare-receipts`
+   (staging; give production its own later), in the location closest to the app (Asia-Pacific).
+   Keep it private: no public access and no custom domain. Don't reuse `fairshare-backups`: the
+   two have different readers, lifetimes and lifecycle rules.
+
+2. **An API token for this bucket only.** **R2 → Manage R2 API Tokens → Create API token**:
+   - Permissions: **Object Read & Write**;
+   - Specify bucket(s): **Apply to specific buckets only** → `fairshare-receipts`;
+   - TTL: forever (rotate it by hand, below).
+
+   Note its **access key ID** and **secret access key** (shown once). This is a different token
+   from the backups token: neither should be able to touch the other's bucket.
+
+3. **CORS**, so the app's pages may upload. The bucket → **Settings → CORS policy → Add CORS
+   policy**, with `APP_URL` exactly (scheme and host, no trailing slash):
+
+   ```json
+   [
+     {
+       "AllowedOrigins": ["https://fairshareapi-staging.up.railway.app"],
+       "AllowedMethods": ["PUT"],
+       "AllowedHeaders": ["Content-Type"],
+       "MaxAgeSeconds": 3600
+     }
+   ]
+   ```
+
+   Nothing else: downloads go through the API, never from the bucket to the browser. When
+   `APP_URL` changes (a custom domain), change this origin too, or every upload fails.
+
+4. **A lifecycle rule on `incoming/`,** as a backstop. The bucket → **Settings → Object lifecycle
+   rules → Add rule**: name `incoming-1-day`, prefix `incoming/`, **Delete uploaded objects after
+   1 day**. Never a rule on `kept/`: those are the bills on expenses, deleted only by the app.
+   The app already deletes uploads never attached after a day (`abandoned`); the rule catches any
+   it misses.
+
+5. **Railway's service variables:**
+
+   ```text
+   STORAGE_ENDPOINT=https://<account ID>.r2.cloudflarestorage.com
+   STORAGE_BUCKET=fairshare-receipts
+   STORAGE_ACCESS_KEY_ID=<the token's access key ID>
+   STORAGE_SECRET_ACCESS_KEY=<the token's secret access key>
+   STORAGE_REGION=auto
+   ```
+
+   The endpoint is shown on the bucket's page under **S3 API**, without the bucket name at the end.
+   The first four go together: the server refuses to start with only some of them, and names what's
+   missing in the deploy log. The CSP allows uploads to the endpoint's origin from the next deploy.
+
+### Check it's on
+
+- **The deploy log:** `FairShare API listening` shows `"bills":true`.
+- **The features route:** signed in, open `<APP_URL>/api/v1/features` in the browser. It answers
+  `{"receipts":true,…}`.
+- **In the app:** add an expense with a photo of a bill, save it, and open it: the photo shows.
+  The bucket's object list (R2 → the bucket → Objects) has it under `kept/`, and nothing left
+  under `incoming/` for it. Delete the expense: within a few seconds the object is gone.
+- The rest of the manual checks are in [deploy-staging.md](deploy-staging.md#8-check-it-works).
+
+### The sweep
+
+Deleting a bill is two steps: its row is marked in the same database transaction as the change
+that deletes it (from then on it's never served), and the file is deleted from the bucket right
+after the commit. The sweep finishes what the second step missed, and marks uploads never attached
+within 24 hours as `abandoned`. It runs **inside the API server's process**, at start and every 10
+minutes, and logs `bills swept` with counts when it did something.
+
+It **assumes a single replica**, like the in-memory rate limits. Two overlapping sweeps would do
+nothing wrong (rows are claimed with `SKIP LOCKED` and deleting a file twice is harmless), but
+nothing coordinates them. Before running more than one replica, move the sweep to a job queue
+(pg-boss, which comes with receipt scanning).
+
+### When deletions fail
+
+The signs: the nightly check's `unfinishedReceiptDeletions` above zero, and in the server logs
+`bills’ files couldn’t be deleted yet; the sweep will retry`, `a bill’s file couldn’t be deleted
+yet; will retry` or `the bill sweep failed; it runs again later`, each with the error.
+
+1. **The token:** revoked, expired, or limited to another bucket gives `403`. Make a new one
+   (setup step 2) and update both key variables in Railway.
+2. **The variables:** a wrong `STORAGE_ENDPOINT` gives DNS or connection errors; a wrong
+   `STORAGE_BUCKET` gives `404 NoSuchBucket`.
+3. **R2 itself:** Cloudflare's status page, for an outage.
+4. **Bills switched off:** with the `STORAGE_*` variables removed, deletions are still marked but
+   no sweep runs, so the count grows a day later. Turn them back on, or expect it.
+
+Once fixed, the next sweep (within 10 minutes, or at once after a redeploy) deletes everything
+pending, and the next nightly check is back to zero. To see what's pending, as the read-only role:
+
+```sql
+SELECT id, deleted_reason, delete_requested_at FROM receipts
+WHERE delete_requested_at IS NOT NULL AND file_deleted_at IS NULL
+ORDER BY delete_requested_at;
+```
+
+Don't clear `delete_requested_at` or delete rows by hand: the marked bills are what the sweep
+works through, and the app has no DELETE on the table anyway.
+
+**Uploads failing** (people see "The bill didn't upload"): usually CORS. The browser's console
+names the blocked origin; compare it with the bucket's CORS policy and `APP_URL`.
+
+**Rotating the token:** create the new one, set both key variables in Railway (it redeploys), then
+delete the old token in R2.
+
+**This bucket isn't backed up,** by design: bills are kept only as long as their expense needs
+them, and a backup would keep deleted ones for 30 days more. Losing the bucket loses the bills; the
+expenses stay correct.
+
+## 9. Other settings
 
 - **Privacy contact.** `/privacy` and `/terms` show `VITE_CONTACT_EMAIL` if it's set (a Docker
   build argument; set it in Railway's service variables, which Railway passes to the build), and

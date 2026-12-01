@@ -34,6 +34,7 @@ describe('migrations', () => {
       'group_members',
       'groups',
       'invites',
+      'receipts',
       'transaction_payers',
       'transaction_shares',
       'transactions',
@@ -65,16 +66,16 @@ describe('migrations', () => {
     ]);
   });
 
-  it('record all four migrations, and re-running them is a no-op', async () => {
+  it('record all six migrations, and re-running them is a no-op', async () => {
     const count = async () =>
       (
         await t.pool.query<{ n: number }>(
           'SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations',
         )
       ).rows[0]!.n;
-    expect(await count()).toBe(4);
+    expect(await count()).toBe(6);
     await runMigrations(t.url);
-    expect(await count()).toBe(4);
+    expect(await count()).toBe(6);
   });
 });
 

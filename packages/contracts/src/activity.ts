@@ -46,6 +46,8 @@ export const TransactionSnapshot = z.object({
   /** Settlements only; expenses leave both out. */
   paymentMethod: PaymentMethod.optional(),
   paymentRef: z.string().nullable().optional(),
+  /** Expenses: the bill's ID, or null. Entries from before bills existed leave it out. */
+  receiptId: Uuid.nullable().optional(),
 });
 export type TransactionSnapshot = z.infer<typeof TransactionSnapshot>;
 

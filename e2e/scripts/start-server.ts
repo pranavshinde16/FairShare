@@ -1,7 +1,9 @@
 // Starts the production build for the end-to-end tests: a fresh, migrated `fairshare_e2e`
-// database, then the API serving the built web app, in production mode, sending email to Mailpit
-// and reading typed sentences with a local stand-in for the AI provider (llm-stub.ts).
+// database, then the API serving the built web app, in production mode, sending email to Mailpit,
+// keeping bills in its own bucket on the local SeaweedFS (docker-compose.yml), and reading typed
+// sentences with a local stand-in for the AI provider (llm-stub.ts).
 
+import { AwsClient } from 'aws4fetch';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
@@ -28,6 +30,22 @@ const migrated = spawnSync('pnpm', ['--filter', '@fairshare/db', 'migrate'], {
 });
 if (migrated.status !== 0) process.exit(migrated.status ?? 1);
 
+// Bills: a bucket of the e2e server's own, so its uploads never mix with development's. The
+// container allows uploads from this port (its ALLOWED_ORIGINS).
+const STORAGE_ENDPOINT = process.env.TEST_STORAGE_ENDPOINT ?? 'http://localhost:8333';
+const STORAGE_BUCKET = 'fairshare-e2e';
+const storage = { accessKeyId: 'fairshare', secretAccessKey: 'fairshare-local-only' };
+const bucket = await new AwsClient({ ...storage, service: 's3', region: 'auto' }).fetch(
+  `${STORAGE_ENDPOINT}/${STORAGE_BUCKET}`,
+  { method: 'PUT' },
+);
+// 409: it's there from an earlier run.
+if (!bucket.ok && bucket.status !== 409) {
+  throw new Error(
+    `Couldn't create the e2e bucket (${bucket.status}). Is SeaweedFS up (pnpm db:up)?`,
+  );
+}
+
 const LLM_STUB_PORT = Number(PORT) + 99;
 const stub = await startLlmStub(LLM_STUB_PORT);
 
@@ -51,6 +69,10 @@ const server = spawn('node', ['--enable-source-maps', 'apps/api/dist/main.js'], 
     AI_PRIMARY_BASE_URL: `http://127.0.0.1:${LLM_STUB_PORT}/v1`,
     AI_PRIMARY_API_KEY: 'stub-key',
     AI_PRIMARY_TEXT_MODEL: 'stub-model',
+    STORAGE_ENDPOINT,
+    STORAGE_BUCKET,
+    STORAGE_ACCESS_KEY_ID: storage.accessKeyId,
+    STORAGE_SECRET_ACCESS_KEY: storage.secretAccessKey,
   },
 });
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

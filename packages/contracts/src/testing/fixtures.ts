@@ -87,6 +87,7 @@ export const expenseTransaction = {
   shares: [ids.a, ids.b, ids.c, ids.d].map((userId) => ({ userId, amount: 30_000 })),
   paymentMethod: null,
   paymentRef: null,
+  receipt: null,
   createdBy: userRef(ids.b, 'Bilal'),
   updatedBy: null,
   createdAt: at,

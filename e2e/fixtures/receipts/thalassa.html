@@ -1,0 +1,174 @@
+<!doctype html>
+<!-- A test receipt: an Indian restaurant bill with CGST/SGST, a service charge, a discount and a
+     round-off line. Rendered to thalassa.jpg by scripts/render-receipt.ts. Its numbers add up:
+     items 2,975.00 − discount 150.00 + service 141.25 + CGST 70.63 + SGST 70.63 − round off 0.51
+     = 3,107.00. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body {
+        margin: 0;
+        background: #e8e4dc;
+      }
+      .paper {
+        width: 360px;
+        margin: 16px;
+        padding: 18px 16px 24px;
+        background: #fbfaf6;
+        font:
+          13px/1.45 'Courier New',
+          monospace;
+        color: #222;
+        letter-spacing: 0.2px;
+      }
+      h1 {
+        font-size: 18px;
+        text-align: center;
+        margin: 0;
+        letter-spacing: 2px;
+      }
+      .c {
+        text-align: center;
+      }
+      .r {
+        text-align: right;
+      }
+      .b {
+        font-weight: bold;
+      }
+      .rule {
+        border-top: 1px dashed #555;
+        margin: 8px 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      td {
+        padding: 1px 0;
+        vertical-align: top;
+      }
+      td.q,
+      td.p {
+        text-align: right;
+        white-space: nowrap;
+      }
+      td.a {
+        text-align: right;
+        width: 76px;
+      }
+      .total td {
+        font-size: 15px;
+        font-weight: bold;
+        padding-top: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="paper">
+      <h1>THALASSA</h1>
+      <div class="c">Greek Taverna · Vagator, Goa 403509</div>
+      <div class="c">Ph: 0832 227 4567</div>
+      <div class="c">GSTIN: 30AAKFT1234M1Z5</div>
+      <div class="rule"></div>
+      <table>
+        <tr>
+          <td>Bill No: 4521</td>
+          <td class="r">Table: 12</td>
+        </tr>
+        <tr>
+          <td>Date: 14/11/26 21:43</td>
+          <td class="r">Covers: 4</td>
+        </tr>
+        <tr>
+          <td>Steward: Rohan</td>
+          <td class="r">Cashier: 02</td>
+        </tr>
+      </table>
+      <div class="rule"></div>
+      <table>
+        <tr class="b">
+          <td>Item</td>
+          <td class="q">Qty</td>
+          <td class="p">Rate</td>
+          <td class="a">Amount</td>
+        </tr>
+        <tr>
+          <td>Prawn Koliwada</td>
+          <td class="q">1</td>
+          <td class="p">520.00</td>
+          <td class="a">520.00</td>
+        </tr>
+        <tr>
+          <td>Paneer Tikka</td>
+          <td class="q">1</td>
+          <td class="p">380.00</td>
+          <td class="a">380.00</td>
+        </tr>
+        <tr>
+          <td>Goan Fish Curry Rice</td>
+          <td class="q">2</td>
+          <td class="p">450.00</td>
+          <td class="a">900.00</td>
+        </tr>
+        <tr>
+          <td>Garlic Naan</td>
+          <td class="q">4</td>
+          <td class="p">70.00</td>
+          <td class="a">280.00</td>
+        </tr>
+        <tr>
+          <td>Fresh Lime Soda</td>
+          <td class="q">3</td>
+          <td class="p">125.00</td>
+          <td class="a">375.00</td>
+        </tr>
+        <tr>
+          <td>Kingfisher Beer 650ml</td>
+          <td class="q">2</td>
+          <td class="p">260.00</td>
+          <td class="a">520.00</td>
+        </tr>
+      </table>
+      <div class="rule"></div>
+      <table>
+        <tr>
+          <td>Sub Total</td>
+          <td class="a">2,975.00</td>
+        </tr>
+        <tr>
+          <td>Less: Discount (HAPPY150)</td>
+          <td class="a">-150.00</td>
+        </tr>
+        <tr>
+          <td>Service Charge @5%</td>
+          <td class="a">141.25</td>
+        </tr>
+        <tr>
+          <td>CGST @2.5%</td>
+          <td class="a">70.63</td>
+        </tr>
+        <tr>
+          <td>SGST @2.5%</td>
+          <td class="a">70.63</td>
+        </tr>
+        <tr>
+          <td>Round Off</td>
+          <td class="a">-0.51</td>
+        </tr>
+      </table>
+      <div class="rule"></div>
+      <table>
+        <tr class="total">
+          <td>GRAND TOTAL</td>
+          <td class="a">₹3,107.00</td>
+        </tr>
+      </table>
+      <div class="rule"></div>
+      <div class="c">Paid: UPI · Ref 4321 8765 0912</div>
+      <div class="c">Service charge is voluntary.</div>
+      <div class="c">Thank you! Visit again.</div>
+    </div>
+  </body>
+</html>

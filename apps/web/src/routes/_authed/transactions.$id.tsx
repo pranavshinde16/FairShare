@@ -13,6 +13,7 @@ import { IconTile } from '../../components/common/tiles';
 import { BackLink, PageLayout } from '../../components/layout/page';
 import { Button } from '../../components/ui/button';
 import { ListCard } from '../../components/ui/list-card';
+import { BillSection } from '../../features/bills/bill-section';
 import { changeLines, entryHeadline } from '../../features/expenses/history';
 import { historyQuery, transactionQuery } from '../../features/expenses/queries';
 import { groupQuery } from '../../features/groups/queries';
@@ -331,6 +332,10 @@ function TransactionPage() {
             <p className="mb-0.5 text-xs font-bold text-muted-foreground">Notes</p>
             <p className="whitespace-pre-wrap">{data.notes}</p>
           </div>
+        )}
+
+        {data.type === 'expense' && (
+          <BillSection receipt={data.receipt} description={data.description} />
         )}
 
         {!deleted && (

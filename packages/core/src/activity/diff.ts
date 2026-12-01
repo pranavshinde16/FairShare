@@ -24,6 +24,11 @@ export type TransactionSnapshot = {
   shares: Line[];
   paymentMethod?: PaymentMethod;
   paymentRef?: string | null;
+  /**
+   * The expense's bill, if it has one (docs/plans/bill-upload.md). Expenses set it; settlements and
+   * entries written before bills existed leave it out, which reads as no bill.
+   */
+  receiptId?: string | null;
 };
 
 export type ScalarField =
@@ -33,7 +38,8 @@ export type ScalarField =
   | 'notes'
   | 'splitMethod'
   | 'paymentMethod'
-  | 'paymentRef';
+  | 'paymentRef'
+  | 'receiptId';
 
 export type LinesChange = {
   field: 'payers' | 'shares';
@@ -84,6 +90,7 @@ export function diffSnapshots(
   scalar('splitMethod');
   scalar('paymentMethod');
   scalar('paymentRef');
+  scalar('receiptId');
 
   for (const field of ['payers', 'shares'] as const) {
     const change = diffLines(field, before[field], after[field]);

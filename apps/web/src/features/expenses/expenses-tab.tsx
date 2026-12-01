@@ -1,7 +1,7 @@
 import type { Group, Transaction } from '@fairshare/contracts';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ReceiptText, RotateCcw, SearchX } from 'lucide-react';
+import { Paperclip, ReceiptText, RotateCcw, SearchX } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { EmptyState } from '../../components/common/empty-state';
 import { ErrorState } from '../../components/common/error-state';
@@ -169,6 +169,7 @@ function Row({
       ? `${nameOf(tx.payers[0]!.userId)} paid ${money(tx.amount)}`
       : `${plural(tx.payers.length, 'person', 'people')} paid ${money(tx.amount)}`;
   const involved = [...tx.payers, ...tx.shares].some((l) => l.userId === meId);
+  const hasBill = tx.receipt !== null && tx.receipt.deletedReason === null;
   const { words, tone } = transactionWords(tx.myNet, payment ? 'payment' : 'expense', involved);
   const effectAmount =
     tx.myNet !== 0 ? money(Math.abs(tx.myNet)) : payment ? money(tx.amount) : null;
@@ -194,6 +195,13 @@ function Row({
         <span className="text-[13px] leading-[18px] text-muted-foreground">
           {pending ? 'Saving…' : who}
           {tx.deletedAt && ' · deleted'}
+          {hasBill && (
+            <>
+              {' · '}
+              <Paperclip aria-hidden className="inline size-3.5 align-[-2px]" strokeWidth={2} />
+              <span className="sr-only">has a bill</span>
+            </>
+          )}
         </span>
       </span>
       {/* A deleted one doesn't count, so it has no effect to show. */}

@@ -22,6 +22,7 @@ describe('loadEnv', () => {
       AI_PRIMARY_SCHEMA_MODE: 'strict',
       AI_FALLBACK_PROVIDER: 'cloudflare',
       AI_FALLBACK_SCHEMA_MODE: 'strict',
+      STORAGE_REGION: 'auto',
     });
   });
 
@@ -170,5 +171,31 @@ describe('loadEnv: typed entry’s providers', () => {
     [{ AI_TIMEOUT_MS: '100' }, /AI_TIMEOUT_MS/],
   ])('refuses %j', (patch, message) => {
     expect(() => loadEnv({ ...base, ...groq, ...patch })).toThrow(message);
+  });
+});
+
+describe('loadEnv: storage for bills', () => {
+  const storage = {
+    STORAGE_ENDPOINT: 'https://account.r2.cloudflarestorage.com',
+    STORAGE_BUCKET: 'fairshare-receipts',
+    STORAGE_ACCESS_KEY_ID: 'id',
+    STORAGE_SECRET_ACCESS_KEY: 'secret',
+  };
+
+  it('reads the bucket', () => {
+    expect(loadEnv({ ...base, ...storage })).toMatchObject({ ...storage, STORAGE_REGION: 'auto' });
+  });
+
+  it('needs every storage variable once one is set', () => {
+    expect(() => loadEnv({ ...base, STORAGE_BUCKET: 'fairshare-receipts' })).toThrow(
+      /STORAGE_ENDPOINT: is required when any STORAGE_ variable is set[\s\S]*STORAGE_ACCESS_KEY_ID[\s\S]*STORAGE_SECRET_ACCESS_KEY/,
+    );
+  });
+
+  it.each([
+    [{ STORAGE_ENDPOINT: 'https://account.r2.cloudflarestorage.com/bucket' }, /STORAGE_ENDPOINT/],
+    [{ STORAGE_BUCKET: 'Has_Capitals' }, /STORAGE_BUCKET: must be an S3 bucket name/],
+  ])('refuses %j', (patch, message) => {
+    expect(() => loadEnv({ ...base, ...storage, ...patch })).toThrow(message);
   });
 });

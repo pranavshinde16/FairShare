@@ -55,6 +55,10 @@ describe('error codes', () => {
       RATE_LIMITED: 429,
       AI_RATE_LIMITED: 429,
       AI_UNAVAILABLE: 503,
+      RECEIPT_NOT_UPLOADED: 409,
+      RECEIPT_UNAVAILABLE: 409,
+      RECEIPT_FILE_INVALID: 422,
+      STORAGE_UNAVAILABLE: 503,
       INTERNAL: 500,
     });
   });

@@ -20,6 +20,8 @@ export const ERROR_HTTP_STATUS = {
   ALREADY_MEMBER: 409,
   CURRENCY_LOCKED: 409, // changing a group's currency after it has transactions
   TRANSACTION_DELETED: 409, // editing a deleted transaction: restore it first
+  RECEIPT_NOT_UPLOADED: 409, // the bill's file isn't in storage yet, or isn't what was declared
+  RECEIPT_UNAVAILABLE: 409, // a bill that's someone else's, attached elsewhere, or deleted
 
   INVITE_EXPIRED: 410,
 
@@ -43,12 +45,14 @@ export const ERROR_HTTP_STATUS = {
   CURRENCY_MISMATCH: 422,
   CANNOT_MODIFY_DIRECT_GROUP: 422,
   PLACEHOLDER_UNAVAILABLE: 422, // not an unclaimed placeholder in this group
+  RECEIPT_FILE_INVALID: 422, // the uploaded file isn't a readable JPEG or PDF
 
   RATE_LIMITED: 429,
   AI_RATE_LIMITED: 429,
 
   INTERNAL: 500,
   AI_UNAVAILABLE: 503,
+  STORAGE_UNAVAILABLE: 503, // bills are off on this server, or the bucket can't be reached
 } as const satisfies Record<
   string,
   400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 429 | 500 | 503

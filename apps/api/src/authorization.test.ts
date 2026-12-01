@@ -3,12 +3,18 @@
 // so IDs can't be probed. A last check fails if a route is added without a row here.
 
 import { Group, InviteCreated, type CreateExpense } from '@fairshare/contracts';
+import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { uuidv7 } from './lib/ids';
+import { MemoryObjectStore } from './lib/object-store';
+import { incomingKey } from './modules/receipts/bills';
 import { integrationApp } from './testing/integration';
 
-// The per-user limit is tested in rate-limits.test.ts; this file makes hundreds of requests.
-const ctx = await integrationApp({ userLimiter: { consume: () => ({ allowed: true }) } });
+// The per-user limits are tested in rate-limits.test.ts; this file makes hundreds of requests.
+const allow = { consume: () => ({ allowed: true as const }) };
+const store = new MemoryObjectStore();
+const ctx = await integrationApp({ userLimiter: allow, receiptLimiter: allow, store });
+const PHOTO = new Uint8Array(readFileSync(new URL('./lib/fixtures/metadata.jpg', import.meta.url)));
 afterAll(() => ctx.drop());
 
 const owner = await ctx.person('owner@example.com');
@@ -74,10 +80,32 @@ async function freshGroup() {
   });
   expect(del.status).toBe(200);
 
+  // The member's bills: one uploaded and not attached, one attached to an expense.
+  const bill = async () => {
+    const receiptId = uuidv7();
+    const res = await ctx.call(member, 'POST', `/api/v1/groups/${id}/receipts`, {
+      id: receiptId,
+      contentType: 'image/jpeg',
+      byteLength: PHOTO.length,
+    });
+    expect(res.status).toBe(201);
+    store.put(incomingKey(receiptId), PHOTO);
+    return receiptId;
+  };
+  const uploadedReceipt = await bill();
+  const attachedReceipt = await bill();
+  const attachedTo = await ctx.call(member, 'POST', `/api/v1/groups/${id}/expenses`, {
+    ...expense(uuidv7(), member.id),
+    receiptId: attachedReceipt,
+  });
+  expect(attachedTo.status).toBe(201);
+
   return {
     id,
     token,
     inviteId: invite.id,
+    uploadedReceipt,
+    attachedReceipt,
     placeholderId: members.find((m) => m.user.name === 'Placeholder')!.user.id,
     hintId: members.find((m) => m.user.name === 'Hint')!.user.id,
     live,
@@ -298,6 +326,38 @@ const MATRIX: Row[] = [
     route: 'POST /api/v1/activity/seen',
     path: () => '/api/v1/activity/seen',
     expected: anyone(204),
+  },
+  // Bills: the uploader's alone until attached, then the group's.
+  { route: 'GET /api/v1/features', path: () => '/api/v1/features', expected: anyone(200) },
+  {
+    route: 'POST /api/v1/groups/:groupId/receipts',
+    path: (g) => `/api/v1/groups/${g.id}/receipts`,
+    body: () => ({ id: uuidv7(), contentType: 'application/pdf', byteLength: 100 }),
+    expected: members(201),
+  },
+  {
+    route: 'GET /api/v1/receipts/:id/file',
+    case: 'the member’s, not attached',
+    path: (g) => `/api/v1/receipts/${g.uploadedReceipt}/file`,
+    expected: s(404, 404, 200, 404),
+  },
+  {
+    route: 'GET /api/v1/receipts/:id/file',
+    case: 'attached to an expense',
+    path: (g) => `/api/v1/receipts/${g.attachedReceipt}/file`,
+    expected: members(200),
+  },
+  {
+    route: 'DELETE /api/v1/receipts/:id',
+    case: 'the member’s, not attached',
+    path: (g) => `/api/v1/receipts/${g.uploadedReceipt}`,
+    expected: s(404, 404, 204, 404),
+  },
+  {
+    route: 'DELETE /api/v1/receipts/:id',
+    case: 'attached to an expense',
+    path: (g) => `/api/v1/receipts/${g.attachedReceipt}`,
+    expected: s(404, 404, 409, 404),
   },
   { route: 'GET /api/v1/me', path: () => '/api/v1/me', expected: anyone(200) },
   { route: 'PATCH /api/v1/me', path: () => '/api/v1/me', body: () => ({}), expected: anyone(200) },

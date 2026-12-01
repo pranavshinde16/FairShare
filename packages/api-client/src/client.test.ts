@@ -200,6 +200,7 @@ describe('every endpoint method', () => {
     shares: [{ userId: ID, amount: 1000 }],
     paymentMethod: null,
     paymentRef: null,
+    receipt: null,
     createdBy: USER,
     updatedBy: null,
     createdAt: '2026-11-01T08:00:00.000Z',
@@ -483,7 +484,41 @@ describe('every endpoint method', () => {
       },
       { text: 'dinner ka 2400', groupId: ID, today: '2026-11-16' },
     ],
+    [
+      'features',
+      (api) => api.features(),
+      'GET',
+      '/api/v1/features',
+      { receipts: true, typedAi: false },
+    ],
+    [
+      'createReceipt',
+      (api) => api.createReceipt(ID, { id: OTHER, contentType: 'image/jpeg', byteLength: 480_000 }),
+      'POST',
+      `/api/v1/groups/${ID}/receipts`,
+      {
+        receipt: {
+          id: OTHER,
+          contentType: 'image/jpeg',
+          byteLength: 480_000,
+          fileName: null,
+          deletedReason: null,
+        },
+        upload: {
+          url: 'https://bucket.example/incoming/r?X-Amz-Signature=abc',
+          headers: { 'Content-Type': 'image/jpeg' },
+          expiresAt: '2026-12-01T08:05:00.000Z',
+        },
+      },
+      { id: OTHER, contentType: 'image/jpeg', byteLength: 480_000 },
+    ],
+    ['discardReceipt', (api) => api.discardReceipt(ID), 'DELETE', `/api/v1/receipts/${ID}`],
   ];
+
+  it('points a bill’s file at the API, which checks who may see it', () => {
+    const api = createApiClient({ baseUrl: '', fetch: vi.fn<typeof globalThis.fetch>() });
+    expect(api.receiptFileUrl(ID)).toBe(`/api/v1/receipts/${ID}/file`);
+  });
 
   for (const [name, call, method, path, response, body, ifMatch] of CASES) {
     it(`${name}() → ${method} ${path}`, async () => {

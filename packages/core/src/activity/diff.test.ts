@@ -101,6 +101,26 @@ describe('diffSnapshots', () => {
     ]);
   });
 
+  describe('bills', () => {
+    it('reports a bill added, replaced and removed, last', () => {
+      const withBill = { ...base, receiptId: 'r1' };
+      expect(diffSnapshots(base, { ...withBill, notes: 'n' })).toEqual([
+        { field: 'notes', from: null, to: 'n' },
+        { field: 'receiptId', from: null, to: 'r1' },
+      ]);
+      expect(diffSnapshots(withBill, { ...base, receiptId: 'r2' })).toEqual([
+        { field: 'receiptId', from: 'r1', to: 'r2' },
+      ]);
+      expect(diffSnapshots(withBill, { ...base, receiptId: null })).toEqual([
+        { field: 'receiptId', from: 'r1', to: null },
+      ]);
+    });
+
+    it('reads an entry from before bills existed as having none', () => {
+      expect(diffSnapshots(base, { ...base, receiptId: null })).toEqual([]);
+    });
+  });
+
   describe('settlements', () => {
     // Bilal pays Asha ₹950 by UPI.
     const settlement: TransactionSnapshot = {

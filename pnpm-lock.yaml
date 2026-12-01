@@ -78,6 +78,9 @@ catalogs:
     auth:
       specifier: ^1.7.21
       version: 1.7.21
+    aws4fetch:
+      specifier: 1.0.20
+      version: 1.0.20
     better-auth:
       specifier: ^1.7.21
       version: 1.7.21
@@ -212,6 +215,9 @@ importers:
       '@sentry/node':
         specifier: 'catalog:'
         version: 11.11.0(rollup@4.67.5)
+      aws4fetch:
+        specifier: 'catalog:'
+        version: 1.0.20
       better-auth:
         specifier: 'catalog:'
         version: 1.7.21(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.8)(pg@8.23.1))(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.0)
@@ -252,6 +258,9 @@ importers:
       eslint:
         specifier: 'catalog:'
         version: 10.14.0(jiti@2.7.0)
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.10.2
       pino-pretty:
         specifier: 'catalog:'
         version: 13.2.0
@@ -406,6 +415,9 @@ importers:
       '@types/pg':
         specifier: 'catalog:'
         version: 8.23.1
+      aws4fetch:
+        specifier: 'catalog:'
+        version: 1.0.20
       eslint:
         specifier: 'catalog:'
         version: 10.14.0(jiti@2.7.0)
@@ -3633,6 +3645,9 @@ packages:
   available-typed-arrays@1.0.7:
     resolution: {integrity: sha512-wvUjBtSGN7+7SjNpq/9M2Tg350UZD3q62IFZLbRAR1bSMlCo1ZaeW+BJ+D090e4hIIZLBcTDWe4Mh4jvUDajzQ==}
     engines: {node: '>= 0.4'}
+
+  aws4fetch@1.0.20:
+    resolution: {integrity: sha512-/djoAN709iY65ETD6LKCtyyEI04XIBP5xVvfmNxsEP0uJB5tyaGBztSryRr4HqMStr9R06PisQE7m9zDTXKu6g==}
 
   axe-core@4.14.0:
     resolution: {integrity: sha512-9WTZxEjsZ7b13TH8JPmbV2z8CHbl80/2hm3XPEG4JgNdQLK81IBRXmSxHfMAOkSqQeRxT/0dwNDz2GOm3zzpcQ==}
@@ -8757,6 +8772,8 @@ snapshots:
   available-typed-arrays@1.0.7:
     dependencies:
       possible-typed-array-names: 1.1.0
+
+  aws4fetch@1.0.20: {}
 
   axe-core@4.14.0: {}
 

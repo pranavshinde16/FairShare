@@ -4,6 +4,7 @@ import type {
   ParseIssue,
   ParseResult,
   Transaction,
+  TransactionReceipt,
   UpdateExpense,
 } from '@fairshare/contracts';
 import { ArrowLeft, CalendarDays, ChevronDown, NotepadText, Sparkles } from 'lucide-react';
@@ -26,6 +27,8 @@ import {
   type Pending,
 } from '../ai/entry';
 import { ResolutionChips } from '../ai/resolution-chips';
+import { BillField } from '../bills/bill-field';
+import { useBill } from '../bills/use-bill';
 import {
   canTakePart,
   draftFromExpense,
@@ -112,6 +115,7 @@ export function ExpenseForm({
   busy = false,
   error = null,
   entry,
+  bills,
   onSubmit,
   onCancel,
 }: {
@@ -131,6 +135,11 @@ export function ExpenseForm({
    * read into the form as it opens; `result`: the server's read of it, when Home asked for one.
    */
   entry?: { text?: string; result?: ParseResult };
+  /**
+   * The bill (docs/plans/bill-upload.md). `original`: the expense's, when editing; `restoredId`: an
+   * upload from a save the server refused; `canAttach`: bills are on. Left out: no bill field.
+   */
+  bills?: { original: TransactionReceipt | null; restoredId?: string; canAttach: boolean };
   onSubmit: (body: UpdateExpense, draft: ExpenseDraft) => void;
   /** Desktop's Cancel beside Save (phones close with the header's ✕). */
   onCancel?: () => void;
@@ -277,8 +286,10 @@ export function ExpenseForm({
       }),
     [draft, id, minorUnits, group.currency, saved],
   );
-  // Save waits until every name from a typed entry is settled (Blueprint 8.7).
-  const body = pending.length === 0 ? expenseBody(draft, state, group.currency) : null;
+  const bill = useBill(group.id, bills?.original ?? null, bills?.restoredId);
+  // Save waits until every name from a typed entry is settled (Blueprint 8.7), and for the bill.
+  const base = pending.length === 0 ? expenseBody(draft, state, group.currency) : null;
+  const body: UpdateExpense | null = base && bill.field ? { ...base, ...bill.field } : null;
   // In form order: the amount (evaluate puts its problem first), the description, then the split.
   const problem =
     pending.length > 0
@@ -287,7 +298,7 @@ export function ExpenseForm({
         ? state.problem
         : !draft.description.trim()
           ? 'Add a description.'
-          : state.problem;
+          : (state.problem ?? bill.problem);
 
   const active = group.members.filter(canTakePart);
   const nameOf = (userId: string) =>
@@ -567,6 +578,10 @@ export function ExpenseForm({
             className="rounded-lg border bg-card px-3.5 py-2.5 text-base outline-none placeholder:text-muted-foreground focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-focus-ring sm:text-sm"
           />
         </div>
+
+        {bills && (bills.canAttach || bills.original) && (
+          <BillField bill={bill} canAttach={bills.canAttach} />
+        )}
       </div>
 
       {/* ---- Paid by & split (phones: its own view, opened from the sentence; desktop: the right

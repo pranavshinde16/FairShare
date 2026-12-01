@@ -10,7 +10,10 @@ import {
   CODES_PER_EMAIL,
   INVITE_PREVIEWS_PER_IP,
   PUBLIC_REQUESTS_PER_IP,
+  RECEIPT_UPLOADS_PER_USER,
 } from './compose';
+import { uuidv7 } from './lib/ids';
+import { MemoryObjectStore } from './lib/object-store';
 import { createRateLimiter } from './lib/rate-limit';
 import { integrationApp } from './testing/integration';
 
@@ -65,10 +68,43 @@ describe('sign-in (Better Auth)', () => {
   });
 });
 
+describe('starting bills', () => {
+  it('is limited per person per minute, with Retry-After', async () => {
+    const app = await integrationApp({
+      store: new MemoryObjectStore(),
+      receiptLimiter: createRateLimiter({ max: 1, windowMs: 60_000 }),
+    });
+    try {
+      const start = async (who: { cookie: string }) => {
+        const group = (await app.call(who, 'POST', '/api/v1/groups', {
+          id: uuidv7(),
+          name: 'Goa',
+          currency: 'INR',
+        })) as { body: { id: string } };
+        return app.request(`/api/v1/groups/${group.body.id}/receipts`, {
+          method: 'POST',
+          cookie: who.cookie,
+          body: { id: uuidv7(), contentType: 'image/jpeg', byteLength: 1000 },
+        });
+      };
+      const asha = await app.person('asha@example.com');
+      expect((await start(asha)).status).toBe(201);
+      const limited = await start(asha);
+      expect(limited.status).toBe(429);
+      expect(Number(limited.headers.get('Retry-After'))).toBeGreaterThan(0);
+      expect(ErrorEnvelope.parse(await limited.json()).error.code).toBe('RATE_LIMITED');
+      expect((await start(await app.person('bilal@example.com'))).status).toBe(201);
+    } finally {
+      await app.drop();
+    }
+  });
+});
+
 describe('the production budgets', () => {
   it('are the plan’s', () => {
     expect(API_REQUESTS_PER_USER).toEqual({ max: 120, windowMs: 60_000 });
     expect(AI_CALLS_PER_USER).toEqual({ max: 10, windowMs: 60_000 });
+    expect(RECEIPT_UPLOADS_PER_USER).toEqual({ max: 10, windowMs: 60_000 });
     expect(INVITE_PREVIEWS_PER_IP).toEqual({ max: 30, windowMs: 60_000 });
     expect(PUBLIC_REQUESTS_PER_IP).toEqual({ max: 60, windowMs: 60_000 });
     expect(CODES_PER_EMAIL).toEqual({ max: 3, windowMs: 600_000 });
