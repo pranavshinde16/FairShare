@@ -324,7 +324,7 @@ export function draftFromExpense(
 }
 
 /** A split as the form edits it: its method's values as typed, and who's in. */
-export function splitDraftFrom(split: SplitInput, minorUnits: number): SplitDraft {
+function splitDraftFrom(split: SplitInput, minorUnits: number): SplitDraft {
   const text = (amount: number) => toDecimalString(amount, minorUnits);
   const draft = emptySplit(split.method === 'equal' ? split.participants : []);
   draft.method = split.method;

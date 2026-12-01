@@ -3,11 +3,11 @@
 Split shared expenses with friends, roommates and trip groups. No daily limits, no ads, no paywalled
 basics.
 
-> Status: early development. Phases 0–12 (foundation, core domain logic, API contracts, database,
+> Status: early development. Phases 0–11 (foundation, core domain logic, API contracts, database,
 > API skeleton with a live staging deploy, sign-in and profile, groups and invites, expenses,
-> balances and Home, settlements, activity and history search, advanced splits, rule-based text
-> entry) are complete; Phase 13 (hardening and launch readiness) is in progress. See the
-> [development log](docs/dev-log/README.md).
+> balances and Home, settlements, activity and history search, advanced splits) are complete;
+> Phase 12's typed entry was later removed; Phase 13 (hardening and launch readiness) is in
+> progress. See the [development log](docs/dev-log/README.md).
 
 ## Requirements
 

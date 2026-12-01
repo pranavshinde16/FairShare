@@ -53,7 +53,7 @@ export type ReceiptsService = ReturnType<typeof createReceiptsService>;
 export function createReceiptsService(
   db: Db,
   storage: BillStorage | null,
-  deps: { limiter: RateLimiter; typedAi: boolean; clock?: () => Date },
+  deps: { limiter: RateLimiter; clock?: () => Date },
 ) {
   const clock = deps.clock ?? (() => new Date());
 
@@ -71,7 +71,7 @@ export function createReceiptsService(
   return {
     /** GET /features: what the app may offer. */
     features(): Features {
-      return { receipts: storage !== null, typedAi: deps.typedAi };
+      return { receipts: storage !== null };
     },
 
     /**

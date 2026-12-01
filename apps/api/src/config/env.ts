@@ -93,9 +93,9 @@ const EnvSchema = DatabaseSchema.extend({
   SENTRY_ENVIRONMENT: z.string().optional(), // defaults to NODE_ENV; set "staging" on staging
   SENTRY_RELEASE: z.string().optional(), // usually the git commit
 
-  // Typed entry with an LLM (Blueprint 8.3): sentences the rule-based parser can't read go to the
-  // primary provider, then the fallback. Both speak the OpenAI /chat/completions API (Groq,
-  // Cloudflare Workers AI). Without AI_PRIMARY_API_KEY, every such sentence falls back to the form.
+  // The shared AI layer (modules/ai): a primary provider, then a fallback, both speaking the OpenAI
+  // /chat/completions API (Groq, Cloudflare Workers AI). No feature calls them at the moment (typed
+  // entry was removed); receipt scanning will. Still checked when set.
   AI_ENABLED: z.stringbool().default(true), // the kill switch
   AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(8000), // per call
   AI_DAILY_BUDGET_MICROS: z.coerce.number().int().min(0).optional(), // US dollar micros per UTC day

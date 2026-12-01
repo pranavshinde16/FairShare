@@ -1,32 +1,14 @@
-import { ApiError } from '@fairshare/api-client';
-import type {
-  Group,
-  ParseIssue,
-  ParseResult,
-  Transaction,
-  TransactionReceipt,
-  UpdateExpense,
-} from '@fairshare/contracts';
-import { ArrowLeft, CalendarDays, ChevronDown, NotepadText, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Group, Transaction, TransactionReceipt, UpdateExpense } from '@fairshare/contracts';
+import { ArrowLeft, CalendarDays, ChevronDown, NotepadText } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
 import { Avatar } from '../../components/common/avatar';
 import { GroupTile } from '../../components/common/tiles';
 import { Button } from '../../components/ui/button';
 import { DateQuickPick, shortDate } from '../../components/ui/date-quick-pick';
 import { Label } from '../../components/ui/label';
-import { api } from '../../lib/api';
 import { formatAmount, formatAmountInput, formatWholeAmount, plural } from '../../lib/money';
 import { readStored, writeStored } from '../../lib/storage';
 import { cn } from '../../lib/utils';
-import {
-  applyEntry,
-  applyParsed,
-  settlePending,
-  type EntryResult,
-  type Filled,
-  type Pending,
-} from '../ai/entry';
-import { ResolutionChips } from '../ai/resolution-chips';
 import { BillField } from '../bills/bill-field';
 import { useBill } from '../bills/use-bill';
 import {
@@ -114,7 +96,6 @@ export function ExpenseForm({
   submitLabel,
   busy = false,
   error = null,
-  entry,
   bills,
   onSubmit,
   onCancel,
@@ -131,11 +112,6 @@ export function ExpenseForm({
   busy?: boolean;
   error?: string | null;
   /**
-   * New expenses: the "Type it" bar (Blueprint 7.3, 8). `text`: a sentence typed elsewhere (Home),
-   * read into the form as it opens; `result`: the server's read of it, when Home asked for one.
-   */
-  entry?: { text?: string; result?: ParseResult };
-  /**
    * The bill (docs/plans/bill-upload.md). `original`: the expense's, when editing; `restoredId`: an
    * upload from a save the server refused; `canAttach`: bills are on. Left out: no bill field.
    */
@@ -144,46 +120,19 @@ export function ExpenseForm({
   /** Desktop's Cancel beside Save (phones close with the header's ✕). */
   onCancel?: () => void;
 }) {
-  const read = (text: string, from: ExpenseDraft) =>
-    applyEntry(text, from, { group, meId, minorUnits, today: localDate() });
-  /** A server read that understood the sentence (not a fallback), applied to `from`. */
-  const readParsed = (result: ParseResult, from: ExpenseDraft): EntryResult | null =>
-    result.path === 'fallback' ? null : applyParsed(result, from, { meId, minorUnits });
-  const [opening] = useState(() => {
-    if (!entry?.text) return null;
-    return (entry.result && readParsed(entry.result, initial)) ?? read(entry.text, initial);
-  });
   const [draft, setDraft] = useState(() => {
-    const start = opening?.draft ?? initial;
     // An expense being edited shows its amount as it's written everywhere else: "4,800.00".
-    const plain = /^\d+(\.\d+)?$/.test(start.amountText);
+    const plain = /^\d+(\.\d+)?$/.test(initial.amountText);
     return plain
       ? {
-          ...start,
+          ...initial,
           amountText: formatAmountInput(
-            Math.round(Number(start.amountText) * 10 ** minorUnits),
+            Math.round(Number(initial.amountText) * 10 ** minorUnits),
             minorUnits,
           ),
         }
-      : start;
+      : initial;
   });
-  const [entryText, setEntryText] = useState(entry?.text ?? '');
-  const [pending, setPending] = useState<Pending[]>(opening?.pending ?? []);
-  const [filled, setFilled] = useState<Filled[]>(opening?.filled ?? []);
-  const [understood, setUnderstood] = useState(opening?.understood ?? true);
-  // The LLM path (Blueprint 8.1): reading on the server, what it flagged, and the request a saved
-  // expense links back to (ai_requests, for the acceptance rate).
-  const openedWithRead = Boolean(entry?.result && entry.result.path !== 'fallback');
-  const [reading, setReading] = useState(false);
-  const [aiNote, setAiNote] = useState<string | null>(null);
-  const [issues, setIssues] = useState<ParseIssue[]>(
-    openedWithRead ? (entry?.result?.issues ?? []) : [],
-  );
-  const [aiRequestId, setAiRequestId] = useState<number | null>(
-    openedWithRead ? (entry?.result?.requestId ?? null) : null,
-  );
-  // The latest sentence: an older one's answer arriving late is dropped.
-  const sentence = useRef(0);
   // Anything but one payer and an equal split opens with the sheet showing, so it's never hidden.
   const [splitOpen, setSplitOpen] = useState(
     initial.payers.mode === 'multiple' || initial.split.method !== 'equal',
@@ -201,77 +150,7 @@ export function ExpenseForm({
     setSplitOpen(false);
     requestAnimationFrame(() => sentenceRef.current?.focus());
   };
-  /** A change by hand: what the sentence filled stops being highlighted once it's edited. */
-  const set = (changes: Partial<ExpenseDraft>) => {
-    setDraft((d) => ({ ...d, ...changes }));
-    const touched: Filled[] = [
-      ...(changes.amountText !== undefined ? (['amount'] as const) : []),
-      ...(changes.description !== undefined ? (['description'] as const) : []),
-      ...(changes.occurredOn !== undefined ? (['date'] as const) : []),
-      ...(changes.split !== undefined || changes.payers !== undefined ? (['split'] as const) : []),
-    ];
-    if (touched.length) setFilled((f) => f.filter((x) => !touched.includes(x)));
-  };
-  const highlight = (field: Filled) =>
-    filled.includes(field) && 'bg-accent/60 ring-1 ring-primary/40';
-
-  /** The draft without what the last sentence filled (as it left them); hand changes stay. */
-  const rebase = (from: ExpenseDraft, sentenceFilled: Filled[]): ExpenseDraft => ({
-    ...from,
-    ...(sentenceFilled.includes('amount') && { amountText: initial.amountText }),
-    ...(sentenceFilled.includes('description') && { description: initial.description }),
-    ...(sentenceFilled.includes('date') && { occurredOn: initial.occurredOn }),
-    ...(sentenceFilled.includes('split') && { payers: initial.payers, split: initial.split }),
-  });
-  const show = (result: EntryResult) => {
-    setDraft(result.draft);
-    setPending(result.pending);
-    setFilled(result.filled);
-    setUnderstood(result.understood);
-  };
-  // Read when an answer arrives, which may be after the person has changed something.
-  const latest = useRef({ draft, filled });
-  useEffect(() => {
-    latest.current = { draft, filled };
-  }, [draft, filled]);
-
-  function fill() {
-    const text = entryText.trim();
-    if (!text) return;
-    // The rule-based parser first, instantly (Blueprint 8.1). A new sentence replaces what the
-    // last one filled; anything changed by hand stays.
-    const result = read(text, rebase(draft, filled));
-    show(result);
-    setIssues([]);
-    setAiNote(null);
-    setAiRequestId(null);
-    const current = ++sentence.current;
-    if (result.understood || !navigator.onLine) return;
-
-    // Not fully understood: the server reads it (rules again, then a model), never a dead end.
-    setReading(true);
-    api
-      .parseExpense({ text, groupId: group.id, today: localDate() })
-      .then((parsed) => {
-        if (current !== sentence.current) return;
-        const { draft: now, filled: nowFilled } = latest.current;
-        const applied = readParsed(parsed, rebase(now, nowFilled));
-        if (!applied) return; // a fallback: what the rules found stays
-        show(applied);
-        setIssues(parsed.issues);
-        setAiRequestId(parsed.requestId);
-      })
-      .catch((error: unknown) => {
-        if (current !== sentence.current) return;
-        if (error instanceof ApiError && error.code === 'AI_RATE_LIMITED') {
-          setAiNote('Try again in a minute.');
-        }
-        // Anything else: what the rules found stays, with "Couldn’t fully understand".
-      })
-      .finally(() => {
-        if (current === sentence.current) setReading(false);
-      });
-  }
+  const set = (changes: Partial<ExpenseDraft>) => setDraft((d) => ({ ...d, ...changes }));
 
   const money = (amount: number) => formatAmount(amount, group.currency, minorUnits);
   // Fixed for the form's life (a newer version remounts it), so the memo below stays stable.
@@ -287,18 +166,16 @@ export function ExpenseForm({
     [draft, id, minorUnits, group.currency, saved],
   );
   const bill = useBill(group.id, bills?.original ?? null, bills?.restoredId);
-  // Save waits until every name from a typed entry is settled (Blueprint 8.7), and for the bill.
-  const base = pending.length === 0 ? expenseBody(draft, state, group.currency) : null;
+  // Save waits for the bill.
+  const base = expenseBody(draft, state, group.currency);
   const body: UpdateExpense | null = base && bill.field ? { ...base, ...bill.field } : null;
   // In form order: the amount (evaluate puts its problem first), the description, then the split.
   const problem =
-    pending.length > 0
-      ? 'Answer the questions about names above to save.'
-      : state.amount === null
-        ? state.problem
-        : !draft.description.trim()
-          ? 'Add a description.'
-          : (state.problem ?? bill.problem);
+    state.amount === null
+      ? state.problem
+      : !draft.description.trim()
+        ? 'Add a description.'
+        : (state.problem ?? bill.problem);
 
   const active = group.members.filter(canTakePart);
   const nameOf = (userId: string) =>
@@ -310,14 +187,12 @@ export function ExpenseForm({
 
   function submit() {
     // Ctrl/⌘+Enter reaches here without the (disabled) Save button.
-    if (body && !busy && navigator.onLine) {
-      onSubmit(aiRequestId === null ? body : { ...body, aiRequestId }, draft);
-    }
+    if (body && !busy && navigator.onLine) onSubmit(body, draft);
   }
 
   const friend =
     group.kind === 'direct' ? group.members.find((m) => m.user.id !== meId)?.user : undefined;
-  const shown = error ?? (draft.amountText || draft.description || pending.length ? problem : null);
+  const shown = error ?? (draft.amountText || draft.description ? problem : null);
   // Enter in the description goes to Save: the header's on phones, the footer's on desktop.
   const focusSave = () =>
     [headerSaveRef.current, saveRef.current].find((b) => b && b.offsetParent !== null)?.focus();
@@ -376,69 +251,6 @@ export function ExpenseForm({
           </span>
         </div>
 
-        {entry && (
-          <div className="flex flex-col gap-2">
-            <div className="flex h-[50px] items-center gap-2 rounded-lg border bg-card pr-1 pl-3.5 focus-within:border-primary focus-within:ring-3 focus-within:ring-focus-ring">
-              <Sparkles
-                aria-hidden
-                className="size-[18px] shrink-0 text-primary"
-                strokeWidth={1.9}
-              />
-              <input
-                aria-label="Type it"
-                autoComplete="off"
-                placeholder="Type it: ‘Dinner 2400 with Rahul & Amit’"
-                value={entryText}
-                onChange={(event) => setEntryText(event.target.value)}
-                onKeyDown={(event) => {
-                  // Enter fills the form; it mustn't save it.
-                  if (event.key === 'Enter') {
-                    event.preventDefault();
-                    fill();
-                  }
-                }}
-                className="h-full min-w-0 flex-1 bg-transparent text-base font-medium outline-none placeholder:font-normal placeholder:text-muted-foreground sm:text-sm"
-              />
-              <Button
-                type="button"
-                size="sm"
-                variant="tint"
-                className="h-10 rounded-[10px]"
-                disabled={!entryText.trim()}
-                loading={reading}
-                onClick={fill}
-              >
-                Fill
-              </Button>
-            </div>
-            <div role="status" className="text-sm leading-5 text-muted-foreground empty:hidden">
-              {reading
-                ? 'Reading it…'
-                : (aiNote ??
-                  (!understood ? 'Couldn’t fully understand. Please check the details.' : null))}
-            </div>
-            {!reading && issues.length > 0 && (
-              <ul
-                aria-label="To check"
-                className="flex flex-col gap-1 text-sm text-muted-foreground"
-              >
-                {issues.map((issue) => (
-                  <li key={issue.code}>{issue.message}</li>
-                ))}
-              </ul>
-            )}
-            <ResolutionChips
-              group={group}
-              pending={pending}
-              onSettle={(item, userId) => {
-                setDraft((d) => settlePending(d, item, userId));
-                setPending((list) => list.filter((p) => p !== item));
-              }}
-              onRemove={(item) => setPending((list) => list.filter((p) => p !== item))}
-            />
-          </div>
-        )}
-
         <div className="flex flex-col">
           <label htmlFor="expense-description" className="text-xs font-bold text-muted-foreground">
             Description
@@ -456,10 +268,7 @@ export function ExpenseForm({
                 focusSave();
               }
             }}
-            className={cn(
-              'h-[42px] w-full rounded-t-md border-b-2 bg-transparent text-[21px] font-bold outline-none placeholder:font-semibold placeholder:text-muted-foreground/70 focus:border-primary',
-              highlight('description'),
-            )}
+            className="h-[42px] w-full border-b-2 bg-transparent text-[21px] font-bold outline-none placeholder:font-semibold placeholder:text-muted-foreground/70 focus:border-primary"
           />
         </div>
 
@@ -488,20 +297,12 @@ export function ExpenseForm({
                   set({ amountText: formatAmountInput(state.amount, minorUnits) });
                 }
               }}
-              className={cn(
-                'h-[52px] w-full rounded-t-md border-b-2 bg-transparent text-[38px] font-extrabold tracking-[-0.03em] tabular-nums outline-none placeholder:text-muted-foreground/50 focus:border-primary',
-                highlight('amount'),
-              )}
+              className="h-[52px] w-full border-b-2 bg-transparent text-[38px] font-extrabold tracking-[-0.03em] tabular-nums outline-none placeholder:text-muted-foreground/50 focus:border-primary"
             />
           </div>
         </div>
 
-        <div
-          className={cn(
-            'flex flex-col items-center gap-1 rounded-md lg:hidden',
-            highlight('split'),
-          )}
-        >
+        <div className="flex flex-col items-center gap-1 lg:hidden">
           <button
             type="button"
             aria-expanded={splitOpen}
@@ -555,7 +356,6 @@ export function ExpenseForm({
             onChange={(occurredOn) => set({ occurredOn })}
             today={localDate()}
             yesterday={localDate(-1)}
-            className={cn('rounded-md', highlight('date'))}
           />
           {future && (
             <p className="text-[13px] leading-5 text-muted-foreground">
@@ -663,7 +463,7 @@ export function ExpenseForm({
             type="button"
             variant="soft"
             size="sm"
-            className={cn('font-semibold', highlight('date'))}
+            className="font-semibold"
             aria-expanded={showDate}
             aria-controls="expense-date"
             onClick={() => setDateOpen((o) => !o)}

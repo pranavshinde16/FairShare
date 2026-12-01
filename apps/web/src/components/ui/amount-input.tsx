@@ -9,21 +9,17 @@ import { cn } from '../../lib/utils';
 export function AmountInput({
   symbol,
   size = 'expense',
-  highlighted = false,
   className,
   ...props
 }: Omit<ComponentProps<'input'>, 'size'> & {
   symbol: string;
   size?: 'expense' | 'payment';
-  /** Filled in by a typed sentence, until changed by hand. */
-  highlighted?: boolean;
 }) {
   return (
     <div
       className={cn(
         'flex items-center gap-2 rounded-2xl border bg-card px-4 transition-shadow focus-within:border-primary focus-within:ring-3 focus-within:ring-focus-ring',
         size === 'expense' ? 'h-[76px]' : 'h-[68px]',
-        highlighted && 'bg-accent/60 ring-1 ring-primary/40',
         className,
       )}
     >

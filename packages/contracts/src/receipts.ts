@@ -80,5 +80,5 @@ export const CreateReceiptResponse = z.object({
 export type CreateReceiptResponse = z.infer<typeof CreateReceiptResponse>;
 
 /** GET /features: what this server has turned on, so the app can hide what it can't use. */
-export const Features = z.object({ receipts: z.boolean(), typedAi: z.boolean() });
+export const Features = z.object({ receipts: z.boolean() });
 export type Features = z.infer<typeof Features>;

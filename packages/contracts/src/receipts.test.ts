@@ -96,9 +96,6 @@ describe('a bill on an expense', () => {
     };
     expectValid(CreateReceiptResponse, { receipt, upload });
     expectValid(CreateReceiptResponse, { receipt, upload: null });
-    expect(expectValid(Features, { receipts: true, typedAi: false })).toEqual({
-      receipts: true,
-      typedAi: false,
-    });
+    expect(expectValid(Features, { receipts: true })).toEqual({ receipts: true });
   });
 });

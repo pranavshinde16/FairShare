@@ -51,9 +51,7 @@ export {
   type TransactionSnapshot,
 } from './activity/diff';
 
-// natural-language entry (Blueprint 8.2, 8.6)
-export { parseRules, type Doubt, type RuleParse, type RuleParseInput } from './parse/rules';
-export { readAmount } from './parse/amount';
+// bill photos: how big a photo is saved (docs/plans/bill-upload.md)
 export {
   RECEIPT_PHOTO_LONG_SIDE,
   RECEIPT_PHOTO_MAX_SIDE,
@@ -62,23 +60,3 @@ export {
   RECEIPT_PHOTO_TALL_WIDTH,
   receiptPhotoSize,
 } from './parse/photo';
-export {
-  draftFromExtraction,
-  extractionFromRules,
-  type DraftContext,
-  type DraftIssue,
-  type DraftIssueCode,
-  type Extraction,
-  type NamedResolution,
-  type ParsedDraft,
-} from './parse/draft';
-export {
-  isSelf,
-  normalizeName,
-  resolveName,
-  SELF_WORDS,
-  withinOneEdit,
-  type NameCandidate,
-  type Resolution,
-} from './resolve/resolve';
-export { chooseGroup, type GroupCandidate } from './resolve/groups';

@@ -2,6 +2,8 @@
 
 > Planned 2026-11-14. Not started. No receipt work happens until it is explicitly started; each phase ends with a halt and a dev log.
 
+> **2026-12-01: typed entry (Phases 12 and 15) was removed** (`docs/dev-log/remove-typed-entry.md`). The shared AI layer this plan's R3 relies on stays in `apps/api/src/modules/ai/` (providers, config, `ai_requests` logging, caps, the nightly purge). On resuming, revisit what assumed typed entry: the "Scan receipt" button "beside Type it", `Features.typedAi`, the token cap shared with typed entry, and the core parser and resolver this plan mentions.
+
 ## Context
 
 Splitting a restaurant or grocery bill by item is the most-requested Splitwise Pro feature. In FairShare today it takes 3–5 minutes of typing exact amounts. v1.1 adds:

@@ -18,12 +18,11 @@ comes next.
 | 9     | [Settlements](phase-09-settlements.md)                                              | Done        |
 | 10    | [Activity feed and history search](phase-10-activity.md)                            | Done        |
 | 11    | [Advanced splits](phase-11-advanced-splits.md)                                      | Done        |
-| 12    | [Rule-based text entry](phase-12-rule-parsing.md)                                   | Done        |
 | 13    | [Hardening and launch readiness](phase-13-hardening.md)                             | In progress |
-| 15    | [AI expense entry, LLM path](phase-15-llm-entry.md)                                 | Done        |
 | —     | [Design: Classic restyle](design-classic.md)                                        | Done        |
 | —     | [Fix: claiming leaves split_input naming the placeholder](fix-claim-split-input.md) | Done        |
 | B1    | [Bill upload: storage and database](bill-upload-b1-storage-database.md)             | Done        |
 | B2    | [Bill upload: API](bill-upload-b2-api.md)                                           | Done        |
 | B3    | [Bill upload: web](bill-upload-b3-web.md)                                           | Done        |
 | B4    | [Bill upload: docs and release](bill-upload-b4-docs.md)                             | Done        |
+| —     | [Removal: typed entry ("Type it")](remove-typed-entry.md)                           | Done        |

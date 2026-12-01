@@ -17,7 +17,7 @@ import {
 import { BillProblem, prepareBill, type PreparedBill } from './prepare';
 import { uploadBill } from './upload';
 
-/** Whether bills (and typed entry's AI) are on. Rarely changes: checked once per session or so. */
+/** Whether bills are on. Rarely changes: checked once per session or so. */
 export const featuresQuery = queryOptions({
   queryKey: ['features'],
   queryFn: ({ signal }) => api.features(signal),

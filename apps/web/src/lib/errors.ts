@@ -48,7 +48,7 @@ export const ERROR_COPY: Record<ApiErrorCode, string> = {
   CANNOT_MODIFY_DIRECT_GROUP: 'A friendship can’t be changed that way.',
   PLACEHOLDER_UNAVAILABLE: 'That person has already joined, or isn’t in the group any more.',
 
-  // Typed entry, server side.
+  // The AI layer (not used by any screen at the moment).
   AI_RATE_LIMITED: 'Try again in a minute.',
   AI_UNAVAILABLE: 'Couldn’t fully understand. Please check the details.',
   // Bills.

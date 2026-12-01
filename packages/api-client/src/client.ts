@@ -17,7 +17,6 @@ import {
   InviteCreated,
   InvitePreview,
   Member,
-  ParseResult,
   PeopleList,
   Profile,
   SignInOptions,
@@ -34,7 +33,6 @@ import {
   type CreateSettlement,
   type CreateInvite,
   type CreateReceiptRequest,
-  type ParseExpenseRequest,
   type TransactionListQuery,
   type UpdateExpense,
   type UpdateSettlement,
@@ -168,11 +166,7 @@ export function createApiClient(options: ApiClientOptions) {
     dismissClaim: (placeholderId: string) =>
       requestNoContent(`/api/v1/claims/${seg(placeholderId)}`, { method: 'DELETE' }),
 
-    /** Reads a sentence the rule-based parser couldn't fully read (Blueprint 8.1). */
-    parseExpense: (body: ParseExpenseRequest, signal?: AbortSignal) =>
-      request(ParseResult, '/api/v1/ai/parse-expense', { method: 'POST', body, signal }),
-
-    /** What this server has turned on (bills, typed entry's AI). */
+    /** What this server has turned on (bills). */
     features: (signal?: AbortSignal) => request(Features, '/api/v1/features', { signal }),
     /** Starts a bill and returns where to upload its file (a presigned PUT). */
     createReceipt: (groupId: string, body: CreateReceiptRequest) =>

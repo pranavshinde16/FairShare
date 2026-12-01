@@ -199,20 +199,8 @@ separate development client), and put its ID and secret in your `.env`.
    VITE_SENTRY_ENVIRONMENT=staging
    ```
 
-   Optional, for typed entry's AI path (docs/operations.md, section 7; without them sentences the
-   rules can't read open in the form as typed):
-
-   ```text
-   AI_PRIMARY_BASE_URL=https://api.groq.com/openai/v1
-   AI_PRIMARY_API_KEY=<Groq API key>
-   AI_PRIMARY_TEXT_MODEL=openai/gpt-oss-120b
-   AI_PRIMARY_EXTRA_PARAMS={"reasoning_effort":"low"}
-   AI_PRIMARY_DAILY_TOKENS=160000
-   AI_FALLBACK_BASE_URL=https://api.cloudflare.com/client/v4/accounts/<account ID>/ai/v1
-   AI_FALLBACK_API_KEY=<Cloudflare API token>
-   AI_FALLBACK_TEXT_MODEL=@cf/meta/llama-4-scout-17b-16e-instruct
-   AI_FALLBACK_SCHEMA_MODE=json_object
-   ```
+   No `AI_*` variables are needed: nothing calls an AI provider at the moment (docs/operations.md,
+   section 7). If they're set, they're still checked at start.
 
    Optional, for bills on expenses (docs/operations.md, section 8, which sets up the bucket first;
    without them the app doesn't offer bills):

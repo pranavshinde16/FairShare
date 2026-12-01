@@ -118,7 +118,7 @@ describe('loadDatabaseEnv', () => {
   });
 });
 
-describe('loadEnv: typed entry’s providers', () => {
+describe('loadEnv: the AI providers', () => {
   const groq = {
     AI_PRIMARY_BASE_URL: 'https://api.groq.com/openai/v1',
     AI_PRIMARY_API_KEY: 'test-key',

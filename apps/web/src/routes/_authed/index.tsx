@@ -16,7 +16,6 @@ import { ListCard } from '../../components/ui/list-card';
 import { ActivityRow } from '../../features/activity/activity-row';
 import { describeActivity } from '../../features/activity/describe';
 import { activityFeedQuery } from '../../features/activity/queries';
-import { HomeEntry } from '../../features/ai/home-entry';
 import { OverallCard } from '../../features/balances/overall-card';
 import { homeQuery } from '../../features/balances/queries';
 import { useGroupSummaries, type GroupSummary } from '../../features/balances/summaries';
@@ -34,8 +33,8 @@ export const Route = createFileRoute('/_authed/')({
 
 /**
  * The Groups tab on phones (DESIGN_SPEC §5 m-groups) and Home on desktop (d-home), one page that
- * rearranges at `lg`: my overall position, the typed-entry bar, my groups (rows on phones, cards
- * on desktop) and, on desktop, who owes me and whom I owe, with recent activity beside it.
+ * rearranges at `lg`: my overall position, my groups (rows on phones, cards on desktop) and, on
+ * desktop, who owes me and whom I owe, with recent activity beside it.
  */
 function HomePage() {
   const me = useQuery(meQuery);
@@ -109,7 +108,6 @@ function HomePage() {
       ) : (
         <>
           <OverallCard totals={data.totals} />
-          {me.data && <HomeEntry home={data} me={me.data} />}
           <PeopleBalances people={data.people} />
           <Groups groups={data.groups} />
           <Link
@@ -427,7 +425,6 @@ function HomeSkeleton() {
   return (
     <div className="flex flex-col gap-3.5">
       <Skeleton className="h-[124px] w-full rounded-xl" />
-      <Skeleton className="h-[50px] w-full rounded-lg" />
       <Skeleton className="h-64 w-full rounded-xl" />
     </div>
   );

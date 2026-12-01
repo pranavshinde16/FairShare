@@ -15,8 +15,6 @@ import type { DomainUserResolver } from './modules/auth/domain-users';
 import { requireUser } from './modules/auth/require-user';
 import { signInOptionsRoutes } from './modules/auth/routes';
 import { activityRoutes } from './modules/activity/routes';
-import { aiRoutes } from './modules/ai/routes';
-import type { AiService } from './modules/ai/service';
 import type { ActivityService } from './modules/activity/service';
 import { balancesRoutes } from './modules/balances/routes';
 import type { BalancesService } from './modules/balances/service';
@@ -59,8 +57,6 @@ export type AppDeps = {
   transactions: TransactionsService;
   balances: BalancesService;
   activity: ActivityService;
-  /** Typed entry's server side (POST /ai/parse-expense). */
-  ai: AiService;
   /** Expenses' bills (photos and PDFs), and GET /features. */
   receipts: ReceiptsService;
   /** The bills bucket's origin, where browsers upload (the CSP's connect-src). */
@@ -117,7 +113,6 @@ export function createApp(deps: AppDeps) {
   signedIn.route('/', balancesRoutes(deps.balances));
   signedIn.route('/', activityRoutes(deps.activity));
   signedIn.route('/', claimsRoutes(deps.claims));
-  signedIn.route('/', aiRoutes(deps.ai));
   signedIn.route('/', receiptsRoutes(deps.receipts));
   v1.route('/', signedIn);
   app.route('/api/v1', v1);

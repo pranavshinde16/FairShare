@@ -139,10 +139,7 @@ const settle = (who: Who, groupId: string, from: string, to: string, amount: num
 describe('GET /features and the limits', () => {
   it('says bills are on with a bucket', async () => {
     const asha = await person('asha');
-    expect((await ctx.call(asha, 'GET', '/api/v1/features')).body).toEqual({
-      receipts: true,
-      typedAi: false,
-    });
+    expect((await ctx.call(asha, 'GET', '/api/v1/features')).body).toEqual({ receipts: true });
   });
 
   it('caps a bill at 5 MB in the database and the contracts alike', () => {
@@ -683,10 +680,7 @@ describe('without a bucket', () => {
     const app = await integrationApp();
     try {
       const asha = await app.person('asha@example.com');
-      expect((await app.call(asha, 'GET', '/api/v1/features')).body).toEqual({
-        receipts: false,
-        typedAi: false,
-      });
+      expect((await app.call(asha, 'GET', '/api/v1/features')).body).toEqual({ receipts: false });
       const groupId = Group.parse(
         (
           await app.call(asha, 'POST', '/api/v1/groups', {
