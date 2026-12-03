@@ -436,10 +436,12 @@ export function ExpenseForm({
         />
       </div>
 
-      {/* ---- The one message (form order), and desktop's Cancel / Save */}
+      {/* ---- The one message (form order), and desktop's Cancel / Save. Phones: `-bottom-4` because
+          sticky insets count from the scroll area's padding edge (the dialog body's 16px), and the
+          bar belongs on the screen's edge, with nothing scrolling past below it. */}
       <div
         className={cn(
-          'sticky bottom-0 -mx-4 -mb-4 mt-auto flex flex-col gap-2 border-t bg-card px-3 pt-2.5 pb-[max(1.5rem,env(safe-area-inset-bottom))] lg:col-span-2 lg:mx-0 lg:mb-0 lg:flex-row lg:items-center lg:gap-3 lg:px-0 lg:pt-4 lg:pb-0',
+          'sticky -bottom-4 -mx-4 -mb-4 mt-auto flex flex-col gap-2 border-t bg-card px-3 pt-2.5 pb-[max(1.5rem,env(safe-area-inset-bottom))] lg:bottom-0 lg:col-span-2 lg:mx-0 lg:mb-0 lg:flex-row lg:items-center lg:gap-3 lg:px-0 lg:pt-4 lg:pb-0',
           // Phones: nothing to show while the split editor has the screen.
           splitOpen && !shown && 'max-lg:hidden',
         )}
