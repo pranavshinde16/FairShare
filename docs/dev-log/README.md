@@ -26,3 +26,4 @@ comes next.
 | B3    | [Bill upload: web](bill-upload-b3-web.md)                                           | Done        |
 | B4    | [Bill upload: docs and release](bill-upload-b4-docs.md)                             | Done        |
 | —     | [Removal: typed entry ("Type it")](remove-typed-entry.md)                           | Done        |
+| —     | [Staging: idle sleep and the nightly bill sweep](idle-sleep-and-nightly-sweep.md)   | Done        |

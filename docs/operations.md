@@ -9,14 +9,13 @@ for it.
 Secrets and the provider dashboards, never into the repository or a chat.** The repository is
 public, and so are its Actions logs: the jobs print counts only, never data.
 
-| What                            | Where                                                            | When                               |
-| ------------------------------- | ---------------------------------------------------------------- | ---------------------------------- |
-| Invariant check (Blueprint 9.2) | `.github/workflows/nightly.yml`                                  | Every night, 03:00 India time      |
-| Maintenance (forgetting)        | `.github/workflows/nightly.yml`                                  | Every night, 03:00 India time      |
-| Database backup                 | `.github/workflows/nightly.yml`                                  | Every night, 03:00 India time      |
-| Restore test                    | `.github/workflows/restore-test.yml`                             | 1 January, April, July and October |
-| Bill sweep (section 8)          | The API server's own process (`modules/receipts/bills.ts`)       | At start, then every 10 minutes    |
-| Scripts behind them             | `scripts/backup/`, `packages/db/src/scripts/check-invariants.ts` | Also runnable by hand              |
+| What                                 | Where                                                                                           | When                               |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Invariant check (Blueprint 9.2)      | `.github/workflows/nightly.yml`                                                                 | Every night, after Maintenance     |
+| Maintenance (forgetting, bill sweep) | `.github/workflows/nightly.yml`                                                                 | Every night, 03:00 India time      |
+| Database backup                      | `.github/workflows/nightly.yml`                                                                 | Every night, 03:00 India time      |
+| Restore test                         | `.github/workflows/restore-test.yml`                                                            | 1 January, April, July and October |
+| Scripts behind them                  | `scripts/backup/`, `packages/db/src/scripts/check-invariants.ts`, `apps/api/src/sweep-bills.ts` | Also runnable by hand              |
 
 GitHub emails a failed scheduled run to whoever last changed the workflow file. That email is the
 alert: a failure means look today.
@@ -53,7 +52,8 @@ invariants"). In a correct system every count is always zero.
    - Secret `INVARIANTS_DATABASE_URL`: that connection string.
    - Variable `INVARIANT_CHECK_ENABLED`: `true`.
 
-3. **Try it now:** Actions → Nightly → Run workflow. The job prints one line such as
+3. **Try it now:** Actions → Nightly → Run workflow. It runs after the Maintenance job (so it sees
+   the night's bill sweep done) and prints one line such as
    `{"checkedAt":"2026-12-01T21:30:04.512Z","transactionSums":0,"groupNets":0,"inactiveMembers":0,"claimedInSplitInput":0,"receiptLinks":0,"deletedExpenseReceipts":0,"unfinishedReceiptDeletions":0}`.
 
 ### When it finds something
@@ -196,11 +196,17 @@ Add a row after each quarterly restore test, and after the first one against pro
 
 ## 6. Nightly maintenance
 
-It forgets what was sent to an AI provider (`ai_requests.input_text`) 30 days after it was sent.
-Account deletion clears a person's at once; this catches everyone else's. Nothing sends text to a
-provider since typed entry was removed (2026-12-01), but sentences sent before then are still
-forgotten on time, and receipt scanning will rely on it. It prints one line such as
-`{"ranAt":"…","aiInputsPurged":3}`.
+Two steps, each printing one line of counts:
+
+- **Forget old data:** forgets what was sent to an AI provider (`ai_requests.input_text`) 30 days
+  after it was sent. Account deletion clears a person's at once; this catches everyone else's.
+  Nothing sends text to a provider since typed entry was removed (2026-12-01), but sentences sent
+  before then are still forgotten on time, and receipt scanning will rely on it. It prints
+  `{"ranAt":"…","aiInputsPurged":3}`.
+- **Sweep bills:** finishes bill file deletions that failed and deletes uploads never attached
+  within a day (section 8, "The sweep"). It prints
+  `{"ranAt":"…","abandoned":1,"deleted":1,"failed":0,"sweeps":1}`, or that bills are off when
+  none of the `STORAGE_*` secrets is set. It runs even if the first step failed.
 
 ### Set it up
 
@@ -217,8 +223,20 @@ forgotten on time, and receipt scanning will rely on it. It prints one line such
 2. **GitHub:** secret `MAINTENANCE_DATABASE_URL` (that string) and variable
    `MAINTENANCE_ENABLED` = `true`.
 
-3. **Try it now:** Actions → Nightly → Run workflow, and check the Maintenance job's line. By hand:
-   `pnpm --filter @fairshare/db maintenance` with `DATABASE_URL` set.
+3. **The bills bucket** (once bills are on), as four more **secrets**, with the same values as the
+   Railway variables of the same names (section 8, setup step 5):
+   - `STORAGE_ENDPOINT`
+   - `STORAGE_BUCKET`
+   - `STORAGE_ACCESS_KEY_ID`
+   - `STORAGE_SECRET_ACCESS_KEY`
+
+   All four or none: with only some, the step fails and names what's missing. `STORAGE_REGION`
+   isn't needed (it defaults to `auto`). A token of its own is better than Railway's: make a second
+   one exactly like setup step 2 in section 8, so either can be revoked without breaking the other.
+
+4. **Try it now:** Actions → Nightly → Run workflow, and check the Maintenance job's two lines. By
+   hand, with `DATABASE_URL` (and the `STORAGE_*` variables) set:
+   `pnpm --filter @fairshare/db maintenance` and `pnpm --filter @fairshare/api sweep:bills`.
 
 Until it's on, inputs older than 30 days aren't forgotten: turn it on before any AI provider is
 used again.
@@ -313,30 +331,38 @@ bucket when the rules in the privacy notice say so.
 Deleting a bill is two steps: its row is marked in the same database transaction as the change
 that deletes it (from then on it's never served), and the file is deleted from the bucket right
 after the commit. The sweep finishes what the second step missed, and marks uploads never attached
-within 24 hours as `abandoned`. It runs **inside the API server's process**, at start and every 10
-minutes, and logs `bills swept` with counts when it did something.
+within 24 hours as `abandoned`. It runs **nightly**, as the Maintenance job's "Sweep bills" step
+(section 6), and works through everything pending, 200 rows at a time. A file that can't be
+deleted ends the run and fails the job (exit 1), so GitHub's failed-run email is the first alert.
 
-It **assumes a single replica**, like the in-memory rate limits. Two overlapping sweeps would do
-nothing wrong (rows are claimed with `SKIP LOCKED` and deleting a file twice is harmless), but
-nothing coordinates them. Before running more than one replica, move the sweep to a job queue
-(pg-boss, which comes with receipt scanning).
+It isn't in the server on purpose. It used to run there every 10 minutes, and each run woke the
+Neon database for 5 minutes: about 3 CU-hours a day of Neon Free's 100 a month. It also kept an
+idle server from sleeping on Railway Free. So a deletion that fails in the request waits until the
+next night (up to about a day, more when GitHub starts the scheduled run late), and an unattached
+upload is marked within two days of its upload. The `incoming/` lifecycle rule (setup step 4)
+deletes its file on the same timescale, whichever comes first.
+
+Two sweeps at once (a run by hand during the nightly one) do nothing wrong: rows are claimed with
+`SKIP LOCKED`, and deleting a file twice is harmless.
 
 ### When deletions fail
 
-The signs: the nightly check's `unfinishedReceiptDeletions` above zero, and in the server logs
-`bills’ files couldn’t be deleted yet; the sweep will retry`, `a bill’s file couldn’t be deleted
-yet; will retry` or `the bill sweep failed; it runs again later`, each with the error.
+The signs: the nightly Maintenance job failing at "Sweep bills" with `N bill file(s) couldn’t be
+deleted yet (<the error>)`, the nightly check's `unfinishedReceiptDeletions` above zero, and in the
+server logs `bills’ files couldn’t be deleted yet; the sweep will retry` or `a bill’s file
+couldn’t be deleted yet; will retry`, each with the error.
 
 1. **The token:** revoked, expired, or limited to another bucket gives `403`. Make a new one
-   (setup step 2) and update both key variables in Railway.
+   (setup step 2) and update both key variables where that token is used: Railway, or the GitHub
+   secrets (section 6, step 3).
 2. **The variables:** a wrong `STORAGE_ENDPOINT` gives DNS or connection errors; a wrong
    `STORAGE_BUCKET` gives `404 NoSuchBucket`.
 3. **R2 itself:** Cloudflare's status page, for an outage.
-4. **Bills switched off:** with the `STORAGE_*` variables removed, deletions are still marked but
-   no sweep runs, so the count grows a day later. Turn them back on, or expect it.
+4. **Bills switched off:** with the `STORAGE_*` secrets removed from GitHub, deletions are still
+   marked but the sweep has no bucket, so the count grows a day later. Put them back, or expect it.
 
-Once fixed, the next sweep (within 10 minutes, or at once after a redeploy) deletes everything
-pending, and the next nightly check is back to zero. To see what's pending, as the read-only role:
+Once fixed, run the sweep now (Actions → Nightly → Run workflow): it deletes everything pending,
+and the invariant check after it is back to zero. To see what's pending, as the read-only role:
 
 ```sql
 SELECT id, deleted_reason, delete_requested_at FROM receipts
@@ -350,8 +376,8 @@ works through, and the app has no DELETE on the table anyway.
 **Uploads failing** (people see "The bill didn't upload"): usually CORS. The browser's console
 names the blocked origin; compare it with the bucket's CORS policy and `APP_URL`.
 
-**Rotating the token:** create the new one, set both key variables in Railway (it redeploys), then
-delete the old token in R2.
+**Rotating a token:** create the new one, set both key variables where the old one is used (Railway,
+which redeploys, or the GitHub secrets), then delete the old token in R2.
 
 **This bucket isn't backed up,** by design: bills are kept only as long as their expense needs
 them, and a backup would keep deleted ones for 30 days more. Losing the bucket loses the bills; the

@@ -2,7 +2,17 @@ import pg from 'pg';
 import type { Logger } from 'pino';
 
 export function createPool(connectionString: string, log: Pick<Logger, 'warn'>): pg.Pool {
-  const pool = new pg.Pool({ connectionString, max: 10, connectionTimeoutMillis: 5_000 });
+  const pool = new pg.Pool({
+    connectionString,
+    max: 10,
+    connectionTimeoutMillis: 5_000,
+    // No connection is kept open while idle (pg's defaults, written out because they matter): an
+    // open connection keeps Railway from letting the server sleep, and with nothing open Neon's
+    // compute scales to zero 5 minutes after the last query. Ten seconds still reuses connections
+    // across a burst of requests.
+    min: 0,
+    idleTimeoutMillis: 10_000,
+  });
   // When Postgres restarts or fails over, it drops idle connections and the pool emits
   // 'error'. Without a listener Node treats that as fatal and the whole API crashes.
   // The pool discards the broken client and the next query opens a fresh connection.

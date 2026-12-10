@@ -51,6 +51,48 @@ const DatabaseSchema = z.object({
   MIGRATION_DATABASE_URL: PostgresUrl.optional(),
 });
 
+// Expense bills (photos and PDFs), in an S3-compatible bucket: Cloudflare R2 in production,
+// SeaweedFS from docker-compose.yml locally. Set all four or none; without them bills are off.
+// Browsers upload straight to STORAGE_ENDPOINT, so the CSP allows it and the bucket's CORS must
+// allow APP_URL (docs/operations.md).
+const StorageFields = {
+  STORAGE_ENDPOINT: Origin.optional(), // https://<account id>.r2.cloudflarestorage.com
+  STORAGE_BUCKET: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, 'must be an S3 bucket name')
+    .optional(),
+  STORAGE_ACCESS_KEY_ID: z.string().optional(),
+  STORAGE_SECRET_ACCESS_KEY: z.string().optional(),
+  STORAGE_REGION: z.string().default('auto'), // R2 takes "auto"
+};
+
+const STORAGE_REQUIRED = [
+  'STORAGE_ENDPOINT',
+  'STORAGE_BUCKET',
+  'STORAGE_ACCESS_KEY_ID',
+  'STORAGE_SECRET_ACCESS_KEY',
+] as const;
+
+/** All four or none: a half-configured bucket is a mistake, not "bills off". */
+function checkStorage(
+  env: Partial<Record<(typeof STORAGE_REQUIRED)[number], string>>,
+  ctx: z.RefinementCtx,
+) {
+  if (!STORAGE_REQUIRED.some((key) => env[key])) return;
+  for (const key of STORAGE_REQUIRED) {
+    if (!env[key]) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [key],
+        message: 'is required when any STORAGE_ variable is set',
+      });
+    }
+  }
+}
+
+/** The nightly bill sweep's settings: the database and the bucket. */
+const BillSweepSchema = DatabaseSchema.extend(StorageFields).superRefine(checkStorage);
+
 const EnvSchema = DatabaseSchema.extend({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -116,18 +158,8 @@ const EnvSchema = DatabaseSchema.extend({
   AI_FALLBACK_DAILY_TOKENS: DailyTokens,
   AI_FALLBACK_PRICE: Price.optional(),
 
-  // Expense bills (photos and PDFs), in an S3-compatible bucket: Cloudflare R2 in production,
-  // SeaweedFS from docker-compose.yml locally. Set all four or none; without them bills are off.
-  // Browsers upload straight to STORAGE_ENDPOINT, so the CSP allows it and the bucket's CORS must
-  // allow APP_URL (docs/operations.md).
-  STORAGE_ENDPOINT: Origin.optional(), // https://<account id>.r2.cloudflarestorage.com
-  STORAGE_BUCKET: z
-    .string()
-    .regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, 'must be an S3 bucket name')
-    .optional(),
-  STORAGE_ACCESS_KEY_ID: z.string().optional(),
-  STORAGE_SECRET_ACCESS_KEY: z.string().optional(),
-  STORAGE_REGION: z.string().default('auto'), // R2 takes "auto"
+  // Expense bills: see StorageFields.
+  ...StorageFields,
 
   // The built web app (apps/web/dist). When set, the API serves it with an SPA fallback, as in the
   // Docker image. Unset in development, where Vite serves the app.
@@ -170,23 +202,7 @@ const EnvSchema = DatabaseSchema.extend({
         message: 'is required when a fallback provider is set (the fallback comes second)',
       });
     }
-    const storage = [
-      'STORAGE_ENDPOINT',
-      'STORAGE_BUCKET',
-      'STORAGE_ACCESS_KEY_ID',
-      'STORAGE_SECRET_ACCESS_KEY',
-    ] as const;
-    if (storage.some((key) => env[key])) {
-      for (const key of storage) {
-        if (!env[key]) {
-          ctx.addIssue({
-            code: 'custom',
-            path: [key],
-            message: 'is required when any STORAGE_ variable is set',
-          });
-        }
-      }
-    }
+    checkStorage(env, ctx);
     if (env.RESEND_API_KEY && !env.EMAIL_FROM) {
       ctx.addIssue({
         code: 'custom',
@@ -199,6 +215,7 @@ const EnvSchema = DatabaseSchema.extend({
 
 export type Env = z.infer<typeof EnvSchema>;
 export type DatabaseEnv = z.infer<typeof DatabaseSchema>;
+export type BillSweepEnv = z.infer<typeof BillSweepSchema>;
 
 /**
  * Parses and validates the environment once at boot. The server refuses to start
@@ -214,6 +231,13 @@ export function loadDatabaseEnv(
   source: Record<string, string | undefined> = process.env,
 ): DatabaseEnv {
   return parse(DatabaseSchema, source);
+}
+
+/** The database and the bucket: all the nightly bill sweep needs (src/sweep-bills.ts). */
+export function loadBillSweepEnv(
+  source: Record<string, string | undefined> = process.env,
+): BillSweepEnv {
+  return parse(BillSweepSchema, source);
 }
 
 function parse<T>(schema: z.ZodType<T>, source: Record<string, string | undefined>): T {

@@ -313,9 +313,12 @@ bucket is in [docs/operations.md](docs/operations.md), section 8.
   An expense that leaves balances at zero on its own deletes nothing; only a recorded payment is
   "settling up". Account deletion keeps the person's attached bills (the group's record).
 
-- **The sweep** (`startBillSweep`), in the server process at start and every 10 minutes, finishes
-  file deletions that failed and marks abandoned uploads. It assumes one replica. A lifecycle rule
-  on the bucket's `incoming/` (1 day) is the backstop for uploads.
+- **The sweep** (`sweepAllBills`, run by `apps/api/src/sweep-bills.ts`) finishes file deletions
+  that failed and marks abandoned uploads. It runs nightly in the Maintenance job of
+  `.github/workflows/nightly.yml`, not in the server: a timer there woke the database every 10
+  minutes (most of Neon Free's compute allowance) and kept an idle server from sleeping. A
+  lifecycle rule on the bucket's `incoming/` (1 day) is the backstop for uploads, so an unattached
+  upload is gone within two days (the privacy notice's promise).
 - **Claiming** a placeholder friend moves the friendship's bills with its expenses (`receipts.group_id`).
 - **Web:** "Attach bill" in the expense form uploads at once; Save waits for an upload in progress
   and is off while one has failed (Retry or Remove). The expense page shows a photo full screen or
@@ -457,7 +460,8 @@ transaction:
   the split sheet) while keeping them in settle-up, and never offers them to add (`GET /people`) or
   as a group's next owner.
 
-**Rate limits** (Blueprint 9.1), in memory (one replica):
+**Rate limits** (Blueprint 9.1), in memory (one replica). The counts start again when the process
+does, which on a host that sleeps idle services (Railway Free) is after 5–10 quiet minutes:
 
 | Route group                           | Limit                                                      |
 | ------------------------------------- | ---------------------------------------------------------- |
@@ -521,10 +525,14 @@ Settings. Each statement in the privacy notice describes what the code does; cha
 - **CI** builds the image on every push, runs its migrations twice against a fresh Postgres, starts
   it and runs `scripts/smoke-test.sh`, the same check that runs against staging after a deploy.
   A separate job runs the end-to-end tests. One replica is required for now: the rate limits (the
-  API's and Better Auth's) keep their counts in memory, and the bill sweep runs in the server
-  process.
+  API's and Better Auth's) keep their counts in memory.
+- **Idle:** nothing in the server runs on a timer, and the database pool keeps no connection open
+  (`min: 0`, closed after 10 seconds idle), so an idle server makes no outbound traffic. Railway can
+  then sleep it, and Neon's compute scales to zero 5 minutes after the last query. Boot needs no
+  database. The Node heap is sized in the Dockerfile's `CMD`, not from the host's memory, which
+  keeps the peak near 130 MB.
 - **Operations:** the nightly invariant check, nightly maintenance (forgetting AI request inputs
-  after 30 days), nightly encrypted backups and the quarterly restore test are GitHub Actions
+  after 30 days, and the bill sweep), nightly encrypted backups and the quarterly restore test are GitHub Actions
   workflows, described in [docs/operations.md](docs/operations.md), with the bills bucket's setup.
 - **Bills** are off until the `STORAGE_*` variables are set; the bucket is never backed up, by
   design (a backup would keep deleted bills).
@@ -616,6 +624,7 @@ Issues found while reviewing the implementation plan, and the phase that resolve
 | "Phase 2" means both post-MVP features and the Contracts phase                                                                                                                                                            | Post-MVP features are called **v1.1** in this repo                                                                                                                                                                                                                | —        |
 | Library versions in the plan date from mid-2026                                                                                                                                                                           | Verified at install time; see "Version decisions"                                                                                                                                                                                                                 | 0        |
 | Typed entry (Phases 12 and 15: the rule parser, name chips, Home's bar and the LLM path) isn't wanted                                                                                                                     | Removed on 2026-12-01 (`docs/dev-log/remove-typed-entry.md`): the web bar, chips and highlights, core's parser and resolvers, `POST /ai/parse-expense`, its prompt and evaluation. The shared AI layer stays for receipt scanning                                 | Removal  |
+| The bill sweep ran in the server every 10 minutes: each run woke Neon for 5 minutes (about 3 CU-hours a day, against Neon Free's 100 a month), and it kept an idle server from sleeping                                   | Moved to the nightly Maintenance job on 2026-12-09 (`docs/dev-log/idle-sleep-and-nightly-sweep.md`), with the pool's idle settings written out and the heap sized in the Dockerfile                                                                               | Staging  |
 
 ## Version decisions
 

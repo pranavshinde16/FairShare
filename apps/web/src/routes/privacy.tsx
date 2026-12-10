@@ -77,7 +77,7 @@ function PrivacyPage() {
           bring it back), when it’s removed from its expense or replaced, and when a payment leaves
           everyone in the group settled up. The expenses themselves stay.
         </li>
-        <li>A bill uploaded but never saved with an expense is deleted about a day later.</li>
+        <li>A bill uploaded but never saved with an expense is deleted within two days.</li>
         <li>
           If you delete your account, bills you attached stay with their expenses, because they’re
           part of the group’s record; bills you uploaded but never attached are deleted at once.

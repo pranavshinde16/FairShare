@@ -115,8 +115,10 @@ larger versions of these files.
   1. its row gets `delete_requested_at` and the reason, in the same transaction, and from then on
      it's never served;
   2. after the commit, the file is deleted from the bucket and the row records `file_deleted_at`;
-  3. a sweep in the server process, every 10 minutes and at start, retries any deletion that
-     didn't finish. It also deletes uploads never attached within 24 hours (`abandoned`).
+  3. a sweep retries any deletion that didn't finish. It also deletes uploads never attached
+     within 24 hours (`abandoned`). It was built into the server process (every 10 minutes and at
+     start) and moved to the nightly Maintenance job on 2026-12-09, because it kept the database
+     awake (`docs/dev-log/idle-sleep-and-nightly-sweep.md`).
 
   So nothing is lost if the bucket or the process fails midway. There's no job queue (that comes
   back with receipt scanning).

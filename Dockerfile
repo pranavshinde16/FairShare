@@ -44,4 +44,8 @@ COPY --from=build /repo/packages/db/migrations ./migrations
 # Files stay owned by root: the server can read its code but not change it.
 USER node
 EXPOSE 3000
-CMD ["node", "--enable-source-maps", "dist/main.js"]
+# The heap is sized here, not from the machine: Node sizes it from the memory the container can see,
+# which on a large host lets garbage pile up to ~400 MB at boot before the first collection. The
+# server's working set is under 100 MB; these keep its peak near 130 MB, inside Railway Free's
+# 0.5 GB. (docs/dev-log/idle-sleep-and-nightly-sweep.md)
+CMD ["node", "--enable-source-maps", "--max-old-space-size=256", "--max-semi-space-size=16", "dist/main.js"]

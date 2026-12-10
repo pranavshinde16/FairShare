@@ -5,8 +5,8 @@ name: Nightly
 # so nothing runs against a database before it's configured. GitHub emails a failed scheduled run
 # to whoever last changed this file: that email is the alert.
 #
-# This repository is public, so its logs are too: neither job prints anything about the data
-# beyond counts.
+# This repository is public, so its logs are too: no job prints anything about the data beyond
+# counts.
 on:
   schedule:
     - cron: '30 21 * * *'
@@ -22,7 +22,10 @@ concurrency:
 jobs:
   invariants:
     name: Invariant check
-    if: vars.INVARIANT_CHECK_ENABLED == 'true'
+    # After Maintenance (whether it ran, failed or was skipped), so a bill deletion it reports as
+    # unfinished is one tonight's sweep couldn't do, not one it hadn't reached yet.
+    needs: maintenance
+    if: ${{ !cancelled() && vars.INVARIANT_CHECK_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -54,7 +57,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter @fairshare/db...
+      - run: pnpm install --frozen-lockfile --filter @fairshare/db... --filter @fairshare/api...
 
       # A login role in fairshare_app: forgets typed sentences older than 30 days (the privacy
       # notice's promise). Prints counts only.
@@ -64,6 +67,22 @@ jobs:
         run: |
           test -n "$DATABASE_URL" || { echo "::error::Set the MAINTENANCE_DATABASE_URL secret."; exit 1; }
           pnpm --filter @fairshare/db exec tsx src/scripts/maintenance.ts
+
+      # Bills' files whose deletion didn't finish, and uploads never attached within a day
+      # (docs/operations.md, section 8). The same login, and the bucket's four STORAGE_ secrets,
+      # set as in Railway: with none of them, bills are off and this says so; with some, it fails.
+      # Runs even if the step above failed. Prints counts only.
+      - name: Sweep bills
+        if: ${{ !cancelled() }}
+        env:
+          DATABASE_URL: ${{ secrets.MAINTENANCE_DATABASE_URL }}
+          STORAGE_ENDPOINT: ${{ secrets.STORAGE_ENDPOINT }}
+          STORAGE_BUCKET: ${{ secrets.STORAGE_BUCKET }}
+          STORAGE_ACCESS_KEY_ID: ${{ secrets.STORAGE_ACCESS_KEY_ID }}
+          STORAGE_SECRET_ACCESS_KEY: ${{ secrets.STORAGE_SECRET_ACCESS_KEY }}
+        run: |
+          test -n "$DATABASE_URL" || { echo "::error::Set the MAINTENANCE_DATABASE_URL secret."; exit 1; }
+          pnpm --filter @fairshare/api sweep:bills
 
   backup:
     name: Database backup

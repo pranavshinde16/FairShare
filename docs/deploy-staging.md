@@ -172,13 +172,16 @@ separate development client), and put its ID and secret in your `.env`.
    | **Healthcheck path**                | `/api/health`                 | A deploy whose database is unreachable fails instead of going live            |
    | Healthcheck timeout                 | `120`                         | Seconds; boot takes a few                                                     |
    | Region                              | Southeast Asia (Singapore)    | Next to the Neon database                                                     |
-   | Replicas                            | `1`                           | Rate limits count in memory, and the bill sweep runs in the server process    |
-   | Serverless (sleep when idle)        | off                           | A sleeping service makes the first request slow                               |
+   | Replicas                            | `1`                           | Rate limits count in memory                                                   |
+   | Serverless (sleep when idle)        | off on Hobby; always on Free  | See [On Railway's Free plan](#on-railways-free-plan)                          |
    | Restart policy                      | On failure, at most 5 retries | A crash loop stops instead of retrying forever                                |
    | Draining time                       | `15` seconds                  | Longer than the server's own 10-second shutdown, so in-flight requests finish |
 
    The pre-deploy command and the health check matter most. Without the health check, Railway
    marks a deploy live even when every request fails with 503.
+
+   The memory limit needs no setting: the Dockerfile's `CMD` sizes Node's heap, so the server peaks
+   near 130 MB whatever the plan's limit (0.5 GB on Free).
 
 6. **Networking → Generate Domain.** This is the staging URL until there's a custom domain.
 7. In **Variables** (the raw editor is quickest), set:
@@ -236,6 +239,28 @@ separate development client), and put its ID and secret in your `.env`.
    If the health check fails, the logs say why. Each failed check logs
    `database health check failed` with the Postgres error code and message: for example `28P01`
    (wrong password, or the role is missing on this branch) or `ENOTFOUND` (a mistyped host).
+
+### On Railway's Free plan
+
+Free services always sleep: Railway stops one 5–10 minutes after it last sent anything (a database
+connection counts), and starts it again on the next request. FairShare is built for that:
+
+- **Nothing keeps it awake.** The server runs nothing on a timer (the bill sweep runs nightly on
+  GitHub, [operations.md](operations.md) section 6), and its database pool closes a connection 10
+  seconds after its last query. So Neon's compute scales to zero too, which keeps it inside Neon
+  Free's 100 CU-hours a month.
+- **The first request after a sleep is slow,** a few seconds while the container starts, and
+  Railway warns it may get a `502`; reloading fixes it. Boot doesn't need the database.
+- **The rate limits start again** after a sleep, since they count in memory. A sleep only follows
+  5 or more quiet minutes, so only the sign-in code limit (3 per email per 10 minutes) loses
+  anything.
+- **The pre-deploy migrations and the health check run once per deploy,** not when the service
+  wakes.
+- **The smoke test** runs right after a deploy, while the service is awake, and waits up to 60
+  seconds for `/api/health` anyway.
+
+To see it working: the service shows as sleeping in Railway's dashboard after about 10 quiet
+minutes, and Neon's branch shows its compute **Idle**.
 
 ### Wait for CI
 

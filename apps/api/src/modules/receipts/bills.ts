@@ -1,7 +1,9 @@
 // What happens to bills when expenses change (docs/plans/bill-upload.md): attaching one when an
 // expense is saved, marking bills for deletion in the transaction that decides it, and deleting
-// their files from the bucket after that transaction commits. A sweep in the server process retries
-// any deletion that didn't finish and clears uploads never attached.
+// their files from the bucket after that transaction commits. A nightly sweep (src/sweep-bills.ts,
+// run by .github/workflows/nightly.yml) retries any deletion that didn't finish and clears uploads
+// never attached. It isn't on a timer in the server: that would wake the database every few
+// minutes and keep an idle server from sleeping.
 //
 // Deleting is two steps on purpose. The row is marked first, with the change that caused it, so
 // from then on the file is never served and the decision can't be lost. The file is deleted after
@@ -29,10 +31,10 @@ export const keptKey = (receiptId: string) => `kept/${receiptId}`;
 
 /** An upload never attached is deleted after this long. */
 export const ABANDONED_AFTER_MS = 24 * 60 * 60 * 1000;
-/** How often the server's sweep runs. */
-export const SWEEP_EVERY_MS = 10 * 60 * 1000;
 /** The most rows one sweep handles of each kind; the next sweep does the rest. */
 const SWEEP_BATCH = 200;
+/** The most sweeps one nightly run makes, so a run always ends. */
+export const MAX_SWEEPS = 50;
 
 export const storageOff = () =>
   new AppError('STORAGE_UNAVAILABLE', 'Bills can’t be attached right now.');
@@ -217,13 +219,15 @@ export async function deleteBillFiles(
 
 /**
  * One sweep: marks uploads never attached within a day as abandoned, then deletes every file whose
- * deletion was decided and not done. Idempotent. Returns counts only.
+ * deletion was decided and not done, at most `batch` of each. Idempotent. Returns counts only:
+ * `failed` is the files it tried to delete and couldn't (each logged).
  */
 export async function sweepBills(
   db: Db,
   storage: BillStorage,
   now = new Date(),
-): Promise<{ abandoned: number; deleted: number }> {
+  batch = SWEEP_BATCH,
+): Promise<{ abandoned: number; deleted: number; failed: number }> {
   const before = new Date(now.getTime() - ABANDONED_AFTER_MS);
   const { rows: abandoned } = await db.execute<{ id: string }>(sql`
     UPDATE receipts SET delete_requested_at = ${now}, deleted_reason = 'abandoned'
@@ -231,7 +235,7 @@ export async function sweepBills(
       SELECT id FROM receipts
       WHERE attached_at IS NULL AND delete_requested_at IS NULL AND created_at < ${before}
       ORDER BY created_at
-      LIMIT ${SWEEP_BATCH}
+      LIMIT ${batch}
       FOR UPDATE SKIP LOCKED
     )
     RETURNING id`);
@@ -240,40 +244,34 @@ export async function sweepBills(
     .from(receipts)
     .where(and(sql`${receipts.deleteRequestedAt} IS NOT NULL`, isNull(receipts.fileDeletedAt)))
     .orderBy(receipts.deleteRequestedAt)
-    .limit(SWEEP_BATCH);
+    .limit(batch);
   const deleted = await deleteBillFiles(
     db,
     storage,
     pending.map((r) => r.id),
   );
-  return { abandoned: abandoned.length, deleted };
+  return { abandoned: abandoned.length, deleted, failed: pending.length - deleted };
 }
 
-/** Runs the sweep now and every SWEEP_EVERY_MS, until stopped. One sweep at a time. */
-export function startBillSweep(
+/**
+ * Sweeps until one finds less than a full batch of both kinds, so a nightly run finishes everything
+ * pending. A file that can't be deleted ends the run at once, rather than retrying a bucket that's
+ * down; the next night tries again. Returns counts only.
+ */
+export async function sweepAllBills(
   db: Db,
   storage: BillStorage,
-  log: Pick<Logger, 'info' | 'error'>,
-  everyMs = SWEEP_EVERY_MS,
-): { stop: () => Promise<void> } {
-  let running: Promise<void> = Promise.resolve();
-  const run = () => {
-    running = running.then(async () => {
-      try {
-        const counts = await sweepBills(db, storage);
-        if (counts.abandoned + counts.deleted > 0) log.info(counts, 'bills swept'); // counts only
-      } catch (err) {
-        log.error({ err }, 'the bill sweep failed; it runs again later');
-      }
-    });
-  };
-  run();
-  const timer = setInterval(run, everyMs);
-  timer.unref();
-  return {
-    stop: async () => {
-      clearInterval(timer);
-      await running;
-    },
-  };
+  { now = new Date(), batch = SWEEP_BATCH, maxSweeps = MAX_SWEEPS } = {},
+): Promise<{ abandoned: number; deleted: number; failed: number; sweeps: number }> {
+  const total = { abandoned: 0, deleted: 0, failed: 0, sweeps: 0 };
+  while (total.sweeps < maxSweeps) {
+    const counts = await sweepBills(db, storage, now, batch);
+    total.abandoned += counts.abandoned;
+    total.deleted += counts.deleted;
+    total.failed += counts.failed;
+    total.sweeps++;
+    if (counts.failed > 0) break;
+    if (counts.abandoned < batch && counts.deleted < batch) break;
+  }
+  return total;
 }

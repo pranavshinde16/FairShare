@@ -7,7 +7,6 @@ import { createPool, pingDatabase } from './db/pool';
 import { loadWebAssets } from './http/web';
 import { createEmailSender } from './lib/email';
 import { objectStoreFromEnv } from './lib/object-store';
-import { startBillSweep } from './modules/receipts/bills';
 import { createLogger } from './observability/logger';
 import { flushSentry, initSentry } from './observability/sentry';
 
@@ -24,10 +23,10 @@ const reportError = initSentry(env);
 const pool = createPool(env.DATABASE_URL, logger);
 const db = createDb(pool);
 const web = env.WEB_DIST_DIR ? loadWebAssets(resolve(env.WEB_DIST_DIR)) : null;
-// Expenses' bills, when a bucket is configured. The sweep deletes files whose deletion didn't finish
-// and uploads never attached (docs/plans/bill-upload.md).
+// Expenses' bills, when a bucket is configured. Nothing here runs on a timer: the sweep that retries
+// unfinished deletions runs nightly (src/sweep-bills.ts), so an idle server makes no database
+// connections and the platform can let it sleep.
 const store = objectStoreFromEnv(env);
-const sweep = store ? startBillSweep(db, { store, log: logger }, logger) : null;
 const app = composeApp({
   env,
   db,
@@ -52,8 +51,8 @@ function shutdown(signal: string) {
   logger.info({ signal }, 'shutting down');
   setTimeout(() => process.exit(1), 10_000).unref();
   server.close(() => {
-    void (sweep?.stop() ?? Promise.resolve())
-      .then(() => pool.end())
+    void pool
+      .end()
       .then(() => flushSentry(2_000))
       .then(() => process.exit(0));
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEV_APP_URL, loadDatabaseEnv, loadEnv } from './env';
+import { DEV_APP_URL, loadBillSweepEnv, loadDatabaseEnv, loadEnv } from './env';
 
 const DATABASE_URL = 'postgres://fairshare:fairshare@localhost:5433/fairshare';
 const AUTH_SECRET = 'a-test-secret-that-is-at-least-32-chars';
@@ -115,6 +115,35 @@ describe('loadDatabaseEnv', () => {
   it('needs only the database settings, so migrations run without the server’s secrets', () => {
     expect(loadDatabaseEnv({ DATABASE_URL, PORT: 'ignored' })).toEqual({ DATABASE_URL });
     expect(() => loadDatabaseEnv({})).toThrow(/DATABASE_URL/);
+  });
+});
+
+describe('loadBillSweepEnv', () => {
+  const bucket = {
+    STORAGE_ENDPOINT: 'https://account.r2.cloudflarestorage.com/',
+    STORAGE_BUCKET: 'fairshare-receipts',
+    STORAGE_ACCESS_KEY_ID: 'key-id',
+    STORAGE_SECRET_ACCESS_KEY: 'secret',
+  };
+
+  it('needs the database and the bucket, not the server’s secrets', () => {
+    expect(loadBillSweepEnv({ DATABASE_URL, ...bucket, APP_URL: 'ignored' })).toEqual({
+      DATABASE_URL,
+      ...bucket,
+      STORAGE_ENDPOINT: 'https://account.r2.cloudflarestorage.com',
+      STORAGE_REGION: 'auto',
+    });
+    expect(() => loadBillSweepEnv(bucket)).toThrow(/DATABASE_URL/);
+  });
+
+  it('takes no bucket as bills off, and refuses half of one', () => {
+    expect(loadBillSweepEnv({ DATABASE_URL, STORAGE_BUCKET: '' })).toEqual({
+      DATABASE_URL,
+      STORAGE_REGION: 'auto',
+    });
+    expect(() => loadBillSweepEnv({ DATABASE_URL, STORAGE_BUCKET: 'fairshare-receipts' })).toThrow(
+      /STORAGE_ENDPOINT: is required when any STORAGE_ variable is set/,
+    );
   });
 });
 

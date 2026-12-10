@@ -13,7 +13,7 @@ import {
 } from '@fairshare/contracts';
 import { MAX_RECEIPT_BYTES, receipts } from '@fairshare/db';
 import { checkInvariants, summarize } from '@fairshare/db/testing';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { uuidv7 } from '../../lib/ids';
@@ -25,7 +25,7 @@ import {
   incomingKey,
   keptKey,
   looksLike,
-  startBillSweep,
+  sweepAllBills,
   sweepBills,
 } from './bills';
 
@@ -572,28 +572,69 @@ describe('the sweep', () => {
     expect(await row(old)).toMatchObject({ deletedReason: 'abandoned', storageKey: null });
     expect(await row(discarded)).toMatchObject({ storageKey: null });
     expect((await row(fresh)).deleteRequestedAt).toBeNull();
-    expect(await sweepBills(ctx.db, { store, log })).toEqual({ abandoned: 0, deleted: 0 });
+    expect(await sweepBills(ctx.db, { store, log })).toEqual({
+      abandoned: 0,
+      deleted: 0,
+      failed: 0,
+    });
   });
 });
 
-describe('the sweep in the server', () => {
-  it('sweeps at start, then on its timer, and stops after the sweep in progress', async () => {
+describe('the nightly sweep', () => {
+  /** n uploads by a new person, each over a day old. */
+  async function abandonedUploads(n: number) {
     const asha = await person('asha');
     const groupId = await groupOf(asha);
-    const old = await uploaded(asha, groupId);
+    const ids: string[] = [];
+    for (let i = 0; i < n; i++) ids.push(await uploaded(asha, groupId));
     await ctx.db
       .update(receipts)
       .set({ createdAt: new Date(Date.now() - ABANDONED_AFTER_MS - 60_000) })
-      .where(eq(receipts.id, old));
-    const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    const sweep = startBillSweep(ctx.db, { store, log }, log, 60_000);
-    await sweep.stop();
-    expect(await row(old)).toMatchObject({ deletedReason: 'abandoned', storageKey: null });
-    expect(log.info).toHaveBeenCalledWith(
-      expect.objectContaining({ abandoned: expect.any(Number) as number }),
-      'bills swept',
+      .where(inArray(receipts.id, ids));
+    return ids;
+  }
+
+  it('sweeps again until nothing is left, however many batches that takes', async () => {
+    const ids = await abandonedUploads(3);
+    const log = { warn: vi.fn(), error: vi.fn() };
+    // A batch of one, so three uploads take three full sweeps and a fourth that finds nothing.
+    const counts = await sweepAllBills(ctx.db, { store, log }, { batch: 1 });
+    expect(counts.abandoned).toBeGreaterThanOrEqual(3);
+    expect(counts.deleted).toBe(counts.abandoned);
+    expect(counts.sweeps).toBe(counts.abandoned + 1);
+    for (const id of ids) {
+      expect(await row(id)).toMatchObject({ deletedReason: 'abandoned', storageKey: null });
+      expect(await store.head(incomingKey(id))).toBeNull();
+    }
+    expect(log.warn).not.toHaveBeenCalled();
+    expect(await sweepAllBills(ctx.db, { store, log })).toEqual({
+      abandoned: 0,
+      deleted: 0,
+      failed: 0,
+      sweeps: 1,
+    });
+  });
+
+  it('stops at a deletion that fails instead of retrying the bucket, and stops at its limit', async () => {
+    const ids = await abandonedUploads(2);
+    const failing = {
+      store: Object.assign(Object.create(store) as MemoryObjectStore, {
+        delete: vi.fn().mockRejectedValue(new Error('bucket down')),
+      }),
+      log: { warn: vi.fn(), error: vi.fn() },
+    };
+    const counts = await sweepAllBills(ctx.db, failing, { batch: 1 });
+    // The first sweep marks one and can't delete it, so the run ends there.
+    expect(counts).toEqual({ abandoned: 1, deleted: 0, failed: 1, sweeps: 1 });
+    expect(failing.log.warn).toHaveBeenCalledOnce();
+
+    // With the bucket back, a run is cut off at maxSweeps; the next one finishes.
+    const log = { warn: vi.fn(), error: vi.fn() };
+    expect((await sweepAllBills(ctx.db, { store, log }, { batch: 1, maxSweeps: 1 })).sweeps).toBe(
+      1,
     );
-    expect(log.error).not.toHaveBeenCalled();
+    await sweepAllBills(ctx.db, { store, log });
+    for (const id of ids) expect(await row(id)).toMatchObject({ storageKey: null });
   });
 });
 
